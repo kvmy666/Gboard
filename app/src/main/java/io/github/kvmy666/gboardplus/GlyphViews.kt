@@ -12,6 +12,7 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import de.robv.android.xposed.XposedBridge
 
 /** The package the drawables below live in (this module's own resource table). */
 internal const val GLYPH_PKG = "io.github.kvmy666.gboardplus"
@@ -35,6 +36,16 @@ class GlyphIconView(ctx: Context) : ImageView(ctx) {
 /** Shared loading/rendering for module glyphs; static here, animated in the toolbar. */
 object GlyphViews {
 
+    /** One line per distinct failure signature; never logs user text. */
+    private val loggedFailures = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun logFailure(context: String, t: Throwable) {
+        val key = "$context|${t.javaClass.name}|${t.message}"
+        if (loggedFailures.add(key)) {
+            XposedBridge.log("GboardPlus [GBP] $context failed: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
     fun load(res: Resources?, name: String, tint: Int): Drawable? {
         val r = res ?: return null
         return try {
@@ -43,7 +54,8 @@ object GlyphViews {
                 setTint(tint)
                 setTintMode(PorterDuff.Mode.SRC_IN)
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            logFailure("glyph load $name", t)
             null
         }
     }

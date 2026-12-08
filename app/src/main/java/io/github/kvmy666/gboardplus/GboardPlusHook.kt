@@ -556,7 +556,10 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 setTint(tint)
                 setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)
             }
-        } catch (t: Throwable) { null }
+        } catch (t: Throwable) {
+            GlyphViews.logFailure("icon drawable $name", t)
+            null
+        }
     }
 
     /** Contrast tint for icons: light glyph on dark keyboards, dark glyph on light ones. */
@@ -2513,6 +2516,9 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         val closeBtn: View = if (cachedUseIcons) {
             GlyphViews.iconView(ctx, moduleRes, "ic_lucide_x", "✕",
                 UI.TEXT_DIM, (20f * dp).toInt()).apply {
+                // Size the view to the full hit target; the 8dp padding leaves the 20dp
+                // glyph content intact instead of squeezing it into a 20dp box.
+                layoutParams = LinearLayout.LayoutParams((36f * dp).toInt(), (36f * dp).toInt())
                 minimumWidth = (36f * dp).toInt()
                 minimumHeight = (36f * dp).toInt()
                 setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
@@ -2580,6 +2586,8 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         val searchClear: View = if (cachedUseIcons) {
             GlyphViews.iconView(ctx, moduleRes, "ic_lucide_x", "✕",
                 UI.TEXT_DIM, (18f * dp).toInt()).apply {
+                // 32dp hit target, 7dp padding, 18dp glyph content.
+                layoutParams = LinearLayout.LayoutParams((32f * dp).toInt(), (32f * dp).toInt())
                 minimumWidth = (32f * dp).toInt()
                 minimumHeight = (32f * dp).toInt()
                 setPadding((7f * dp).toInt(), (7f * dp).toInt(), (7f * dp).toInt(), (7f * dp).toInt())
@@ -3336,7 +3344,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         GlyphProbe.lastEntryOptionsContent = optContainer
-        try { optPopup.showAsDropDown(anchor) } catch (_: Throwable) {}
+        optPopup.showAsDropDown(anchor)
     }
 
     // ─────────────────────────────────────────────────────
