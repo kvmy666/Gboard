@@ -13,7 +13,7 @@
     <string name="gbp_loaded_title">Gboard+ is loaded in Gboard</string>
     <string name="gbp_not_loaded_title">Gboard+ is not loaded in Gboard yet</string>
     <string name="gbp_checking">Checking Gboard…</string>
-    <string name="gbp_not_loaded_desc">Gboard must restart to load Gboard+.</string>
+    <string name="gbp_not_loaded_desc">Check that Gboard+ is on in LSPosed, then restart Gboard.</string>
     <string name="common_working">Working…</string>
     <string name="gbp_force_stop">Force stop Gboard</string>
     <string name="gbp_open_app_info">Open Gboard app info</string>
@@ -72,6 +72,17 @@
     <string name="images_desc">Keep copied images in clipboard history</string>
     <string name="images_max_title">Max images to keep</string>
     <string name="images_max_mb_title">Image storage limit (MB)</string>
+    <string-array name="images_max_entries_values">
+        <item>20</item>
+        <item>50</item>
+        <item>100</item>
+    </string-array>
+    <string-array name="images_max_mb_values">
+        <item>25</item>
+        <item>50</item>
+        <item>100</item>
+        <item>200</item>
+    </string-array>
 
     <!-- Screenshots -->
     <string name="screenshots_title">Auto-save screenshots</string>

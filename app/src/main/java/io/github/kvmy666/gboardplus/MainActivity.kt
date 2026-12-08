@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -224,8 +225,8 @@ private fun SettingsScreen() {
         item { SectionTitle(stringResource(R.string.section_images)) }
         item { Toggle(R.drawable.ic_images, stringResource(R.string.images_title), stringResource(R.string.images_desc), st.bool("clip_images_enabled", false)) { st.setBool("clip_images_enabled", it) } }
         if (st.bool("clip_images_enabled", false)) {
-            item { Choice(stringResource(R.string.images_max_title), listOf("20", "50", "100"), st.str("clip_img_max_entries", "50")) { st.setStr("clip_img_max_entries", it) } }
-            item { Choice(stringResource(R.string.images_max_mb_title), listOf("25", "50", "100", "200"), st.str("clip_img_max_mb", "100")) { st.setStr("clip_img_max_mb", it) } }
+            item { Choice(stringResource(R.string.images_max_title), stringArrayResource(R.array.images_max_entries_values).toList(), st.str("clip_img_max_entries", "50")) { st.setStr("clip_img_max_entries", it) } }
+            item { Choice(stringResource(R.string.images_max_mb_title), stringArrayResource(R.array.images_max_mb_values).toList(), st.str("clip_img_max_mb", "100")) { st.setStr("clip_img_max_mb", it) } }
         }
         item { Toggle(R.drawable.ic_screenshots, stringResource(R.string.screenshots_title), stringResource(R.string.screenshots_desc), st.bool("shot_capture_enabled", false)) { st.setBool("shot_capture_enabled", it) } }
         if (st.bool("shot_capture_enabled", false)) {
