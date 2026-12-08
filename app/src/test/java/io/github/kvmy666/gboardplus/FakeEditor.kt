@@ -18,6 +18,8 @@ class FakeEditor(
     var mode: Mode = Mode.EXTRACTED,
     var windowStart: Int = 0,
     var windowEnd: Int = fullText.length,
+    // Model an editor that reports a selection but no text in ExtractedText.
+    var textNull: Boolean = false,
 ) : EditorPort {
 
     enum class Mode { EXTRACTED, SURROUNDING_ONLY, UNREADABLE }
@@ -85,11 +87,13 @@ class FakeEditor(
         val we = windowEnd.coerceIn(ws, fullText.length)
         val text = fullText.substring(ws, we)
         return EditorPort.ExtractedRaw(
-            text = text,
+            text = if (textNull) null else text,
             startOffset = ws,
             selectionStart = selectionEnd - ws,
             selectionEnd = selectionEnd - ws,
-            partial = ws > 0 || we < fullText.length,
+            // Deliberately mimic the shipped adapter: partial ONLY from startOffset, so an
+            // end-truncated window at start 0 looks "full" until the fix.
+            partial = ws > 0,
         )
     }
 

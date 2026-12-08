@@ -186,7 +186,7 @@ class TrackpadTargetTest {
         val rows = mutableListOf<String>()
         for (multi in listOf(false, true)) {
             for (dir in listOf("ltr", "rtl", "mixed")) {
-                for (mode in listOf("full", "window", "surrounding", "unreadable")) {
+                for (mode in listOf("full", "window", "endtruncated", "surrounding", "unreadable")) {
                     for (case in listOf("pastStart", "pastEnd", "upTop", "downBottom", "flick", "select")) {
                         val escapes = runScenario(multi, dir, mode, case)
                         totalEscapes += escapes
@@ -213,7 +213,12 @@ class TrackpadTargetTest {
             else -> FakeEditor.Mode.EXTRACTED
         }
         val ws = if (window) 1000 else 0
-        val we = if (window) minOf(full.length, 5000) else full.length
+        // endtruncated = startOffset 0 with a truncated tail (the "text too long" result).
+        val we = when (mode) {
+            "window" -> minOf(full.length, 5000)
+            "endtruncated" -> minOf(full.length, 1000)
+            else -> full.length
+        }
         val lo = ws
         val hi = we
         val mid = ((lo + hi) / 2).coerceIn(lo, hi)
@@ -257,6 +262,43 @@ class TrackpadTargetTest {
         }
         // The window case is "startOffset=1000 of 5000": the document is exactly 5000.
         return sb.substring(0, 5000)
+    }
+
+    // ── end-truncated window (startOffset 0, partial tail) ──────────────
+
+    @Test
+    fun endTruncatedWindowSingleLineDownUsesTrueEnd() {
+        val text = "x".repeat(5000)
+        val e = editor(text, 999, multiLine = false, windowStart = 0, windowEnd = 1000)
+        val h = Harness(e)
+        h.down()
+        h.move(0f, TrackpadController.STEP_Y)
+        h.pumpAndAck()
+        // The false window length (1000) must not be trusted as the document end.
+        assertEquals(text.length, e.carets)
+    }
+
+    @Test
+    fun endTruncatedWindowRightDragDoesNotGoBackwards() {
+        val text = "x".repeat(5000)
+        val e = editor(text, 990, multiLine = false, windowStart = 0, windowEnd = 1000)
+        val h = Harness(e)
+        h.down()
+        repeat(5) { h.move(TrackpadController.STEP_X, 0f); h.pumpAndAck() }
+        assertTrue("caret moved backwards: ${e.carets}", e.carets >= 990)
+    }
+
+    @Test
+    fun textlessSelectionSnapshotDoesNotMoveHorizontally() {
+        val e = editor("hello world", 5, multiLine = false)
+        e.textNull = true
+        val h = Harness(e)
+        h.down()
+        h.move(TrackpadController.STEP_X * 3, 0f)
+        h.pumpAndAck()
+        // No text to step over: do not invent a raw offset.
+        assertEquals(5, e.carets)
+        assertEquals(0, e.dpadSent)
     }
 
     // ── grapheme fuzz ──────────────────────────────────────────────────

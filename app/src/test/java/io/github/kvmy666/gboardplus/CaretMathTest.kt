@@ -115,4 +115,22 @@ class CaretMathTest {
         assertFalse(CaretMath.paragraphIsRtl(s, 2))
         assertTrue(CaretMath.paragraphIsRtl(s, text.length - 1))
     }
+
+    // ── end-truncated window and text-less selection ────────────────────
+
+    @Test
+    fun endTruncatedWindowAtStartIsPartialAndLengthUnknown() {
+        // startOffset = 0 but the tail is truncated ("text too long"), not the whole doc.
+        val editor = FakeEditor("x".repeat(5000), 999, 999, windowStart = 0, windowEnd = 1000)
+        val s = CaretMath.readSnapshot(editor)
+        assertTrue(s.isPartial)
+        assertNull(s.absoluteLength)
+    }
+
+    @Test
+    fun nullTextSnapshotStepIsNoOp() {
+        val s = EditorSnapshot(null, 0, 10, 10, null, true)
+        assertEquals(10, CaretMath.stepGraphemes(s, 10, +1))
+        assertEquals(10, CaretMath.stepGraphemes(s, 10, -1))
+    }
 }
