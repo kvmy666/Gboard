@@ -16,9 +16,10 @@ object GlyphTable {
     val toolbar: List<Glyph> = listOf(
         Glyph("toolbar.clipboard", "📋", "ic_clipboard"),
         Glyph("toolbar.select", "✂️", "ic_select_all"),
-        // Separate chevrons: one shared drawable made left and right look identical.
-        Glyph("toolbar.cursor_left", "⬅️", "ic_lucide_chevrons_left"),
-        Glyph("toolbar.cursor_right", "➡️", "ic_lucide_chevrons_right"),
+        // Distinct arrows: one shared drawable made left and right look identical, and a
+        // mirrored copy would point the right arrow the wrong way.
+        Glyph("toolbar.cursor_left", "⬅️", "ic_lucide_arrow_left"),
+        Glyph("toolbar.cursor_right", "➡️", "ic_lucide_arrow_right"),
         Glyph("toolbar.select_mode", "🖍️", "ic_select_mode"),
         Glyph("toolbar.trackpad", "🕹️", "ic_trackpad"),
         Glyph("toolbar.undo", "↩️", "ic_undo_2"),

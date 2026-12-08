@@ -1412,8 +1412,8 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             val icon = if (cachedUseIcons) when (emoji.codePointAt(0)) {
                 0x1F4CB -> "ic_clipboard"                 // 📋
                 0x2702  -> "ic_select_all"                // ✂️
-                0x2B05  -> "ic_lucide_chevrons_left"      // ⬅️
-                0x27A1  -> "ic_lucide_chevrons_right"     // ➡️
+                0x2B05  -> "ic_lucide_arrow_left"         // ⬅️
+                0x27A1  -> "ic_lucide_arrow_right"        // ➡️
                 0x1F58D -> "ic_select_mode"               // 🖍️
                 0x1F579 -> "ic_trackpad"                  // 🕹️
                 0x2605, 0x2B50 -> "ic_shortcut"           // ★ ⭐

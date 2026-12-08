@@ -66,6 +66,8 @@ class GlyphScreenshotWriter {
         ims = Robolectric.buildService(InputMethodService::class.java).create().get()
         setField("moduleRes", ctx.resources)
         setField("cachedUseIcons", true)
+        // Turn the cursor buttons ON so the toolbar evidence shows both arrows.
+        setField("cachedBtnCursor", true)
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         root = FrameLayout(activity)
         activity.setContentView(root)
@@ -185,7 +187,8 @@ class GlyphScreenshotWriter {
             withMode(night) {
                 val suffix = if (night) "dark" else "light"
                 val bg = if (night) darkBg else lightBg
-                save(render(toolbar(), (9 * 48 * dp).toInt(), (54 * dp).toInt(), bg), File(dir, "toolbar_$suffix.png"))
+                // Sized generously for the cursor-on toolbar so neither arrow is clipped.
+                save(render(toolbar(), (11 * 48 * dp).toInt(), (54 * dp).toInt(), bg), File(dir, "toolbar_$suffix.png"))
                 save(render(selectionBar(), (360 * dp).toInt(), (96 * dp).toInt(), bg), File(dir, "selection_$suffix.png"))
                 save(render(vault(), (360 * dp).toInt(), (420 * dp).toInt(), bg), File(dir, "vault_$suffix.png"))
                 save(render(entryOptions(), (176 * dp).toInt(), (170 * dp).toInt(), bg), File(dir, "entry_options_$suffix.png"))

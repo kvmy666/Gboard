@@ -14,12 +14,11 @@ invented.
 - Generated files: every `app/src/main/res/drawable/ic_*.xml` named in
   `GlyphTable.kt`, plus their `avd_*.xml` companions. Each file carries a one-line
   provenance comment.
-- Icons used: clipboard-list, clipboard-paste, text-select, chevrons-left,
-  chevrons-right, chevrons-left-right, chevrons-down, highlighter, joystick, undo-2,
-  history, zap, grip-vertical, scissors, copy, square-dashed, x, list, heart, heart-off,
-  arrow-up-down, search, trash-2, pin, pin-off, ellipsis-vertical, keyboard, palette,
-  move-vertical, scaling, vibrate, sliders-horizontal, wrap-text, image, camera,
-  smartphone, gauge.
+- Icons used: clipboard-paste, chevrons-down, joystick, undo-2, history, whole-word,
+  brush, message-square-text, arrow-left, arrow-right, arrow-left-right, rotate-ccw,
+  grip-vertical, scissors, copy, square-dashed, x, list, heart, heart-off, arrow-up-down,
+  search, trash-2, pin, pin-off, ellipsis-vertical, keyboard, palette, move-vertical,
+  scaling, vibrate, sliders-horizontal, wrap-text, image, camera, smartphone, gauge.
 
 ### ISC licence
 
@@ -44,8 +43,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ### Feather-derived icons (MIT)
 
 Lucide states that these icons are derived from the Feather project, which is MIT
-licensed: chevrons-down, chevrons-left, chevrons-right, clipboard, search, smartphone,
-trash-2, x (among others in the upstream list).
+licensed: chevrons-down, search, smartphone, trash-2, x (among others in the upstream
+list).
 
 ```
 The MIT License (MIT)

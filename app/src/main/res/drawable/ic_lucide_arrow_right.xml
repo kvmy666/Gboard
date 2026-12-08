@@ -11,7 +11,7 @@
         android:pivotY="12">
         <path
             android:name="p0"
-            android:pathData="m11 17-5-5 5-5"
+            android:pathData="M5 12h14"
             android:strokeColor="#FFFFFFFF"
             android:strokeWidth="2"
             android:strokeLineCap="round"
@@ -19,7 +19,7 @@
             android:fillColor="#00000000" />
         <path
             android:name="p1"
-            android:pathData="m18 17-5-5 5-5"
+            android:pathData="m12 5 7 7-7 7"
             android:strokeColor="#FFFFFFFF"
             android:strokeWidth="2"
             android:strokeLineCap="round"
