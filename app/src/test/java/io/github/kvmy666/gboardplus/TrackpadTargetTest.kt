@@ -162,10 +162,20 @@ class TrackpadTargetTest {
 
     @Test
     fun downAtGrabUsesAtMostTwoReads() {
-        val e = editor("hello world", 5, multiLine = false)
-        val h = Harness(e)
-        h.down()
-        assertTrue("DOWN-at-grab IPC count was ${e.reads}, expected <= 2", e.reads <= 2)
+        // Full ExtractedText: exactly one read seeds the gesture.
+        val full = editor("hello world", 5, multiLine = false)
+        Harness(full).down()
+        assertEquals("DOWN-at-grab IPC count (full)", 1, full.reads)
+
+        // Surrounding-only editor: ExtractedText + one SurroundingText = two reads.
+        val surrounding = editor(
+            "hello world", 5, multiLine = false, mode = FakeEditor.Mode.SURROUNDING_ONLY,
+        )
+        Harness(surrounding).down()
+        assertTrue(
+            "DOWN-at-grab IPC count (surrounding) was ${surrounding.reads}",
+            surrounding.reads <= 2,
+        )
     }
 
     // ── the frozen matrix ──────────────────────────────────────────────
@@ -217,11 +227,11 @@ class TrackpadTargetTest {
         val h = Harness(e, selectMode = case == "select")
         h.down()
         when (case) {
-            "pastStart" -> repeat(3) { h.move(-TrackpadController.STEP_X, 0f) }
-            "pastEnd" -> repeat(3) { h.move(TrackpadController.STEP_X, 0f) }
-            "upTop" -> repeat(3) { h.move(0f, -TrackpadController.STEP_Y) }
-            "downBottom" -> repeat(3) { h.move(0f, TrackpadController.STEP_Y) }
-            "select" -> repeat(3) { h.move(TrackpadController.STEP_X, 0f) }
+            "pastStart" -> repeat(3) { h.move(-TrackpadController.STEP_X, 0f); h.pumpAndAck() }
+            "pastEnd" -> repeat(3) { h.move(TrackpadController.STEP_X, 0f); h.pumpAndAck() }
+            "upTop" -> repeat(3) { h.move(0f, -TrackpadController.STEP_Y); h.pumpAndAck() }
+            "downBottom" -> repeat(3) { h.move(0f, TrackpadController.STEP_Y); h.pumpAndAck() }
+            "select" -> repeat(3) { h.move(TrackpadController.STEP_X, 0f); h.pumpAndAck() }
             "flick" -> repeat(40) { i ->
                 if (multi) h.move(0f, TrackpadController.STEP_Y)
                 else h.move(TrackpadController.STEP_X, 0f)
@@ -238,14 +248,15 @@ class TrackpadTargetTest {
             "mixed" -> "hello مرحبا world"
             else -> "hello world text"
         }
-        if (!multi) return (unit + " ").repeat(400)
+        if (!multi) return (unit + " ").repeat(400).let { if (it.length >= 5000) it.substring(0, 5000) else it }
         val sb = StringBuilder()
         var line = 0
         while (sb.length < 5000) {
             sb.append(unit).append(' ').append(line).append('\n')
             line++
         }
-        return sb.toString()
+        // The window case is "startOffset=1000 of 5000": the document is exactly 5000.
+        return sb.substring(0, 5000)
     }
 
     // ── grapheme fuzz ──────────────────────────────────────────────────

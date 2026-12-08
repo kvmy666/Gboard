@@ -22,7 +22,6 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
-import java.text.BreakIterator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -134,9 +133,6 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     @Volatile private var cachedShotVerbose = false
     // Sensitivity: >1 = faster (smaller effective step). Tunable via pref "trackpad_sensitivity".
     @Volatile private var cachedTrackpadSensitivity = 1.0f
-    // When true, deliver DPAD via privileged `input keyevent` (root) instead of the
-    // InputConnection — fallback for apps that swallow IME DPAD events.
-    @Volatile private var cachedTrackpadRoot = false
     // Toolbar glyph style: false = emoji glyphs (default), true = Material Symbols icons.
     @Volatile private var cachedUseIcons = false
     @Volatile private var moduleRes: android.content.res.Resources? = null
@@ -156,9 +152,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
     // Set by the onStartInputView hook when input restarts on a target with no text
     // (inputType == 0) — the signature of DPAD focus-search handing focus to a
-    // neighbouring, non-editable view. A trackpad gesture in flight uses this as a
-    // cheap "the field may be gone" hint and re-verifies with one caret read.
-    @Volatile private var inputRestartedNonEditable = false
+    // neighbouring, non-editable view. The trackpad controller re-verifies with one read.
 
     // ── Select mode (🖍️) ──
     // A live toggle, not a pref: while it is on, the stick drags a SELECTION instead of
@@ -173,13 +167,13 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     private val CACHE_INTERVAL_MS = 2000L
 
     // ── 2D trackpad cursor tuning ──
-    // px of finger travel per one DPAD step. Smaller = more sensitive / faster.
-    // stepY < stepX so vertical (line) movement is brisk — "3 lines in a blink".
-    private val TRACKPAD_STEP_X = 16f
-    private val TRACKPAD_STEP_Y = 22f
+    // The live gesture controller, replaced on every toolbar build. The onUpdateSelection
+    // hook calls it back to release an in-flight vertical key.
+    @Volatile private var trackpad: TrackpadController? = null
 
-    // Persistent root shell for the privileged fallback (lazy; avoids per-step su spawn).
-    @Volatile private var rootStdin: java.io.OutputStream? = null
+    // True when the current field was opened with TYPE_TEXT_FLAG_MULTI_LINE. Read in
+    // onStartInput; a single-line field maps vertical to start/end instead of a DPAD.
+    @Volatile private var editorIsMultiLine = true
 
     // Throttles per-step trackpad ticks so a fast flick can't flood the vibrator.
     @Volatile private var lastTickMs = 0L
@@ -390,7 +384,6 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             cachedShakeSensitivity = cache["shake_sensitivity"]?.toFloatOrNull() ?: cachedShakeSensitivity
             cachedVibStrength  = cache["vibration_strength"]?.toIntOrNull() ?: cachedVibStrength
             cachedTrackpadSensitivity = cache["trackpad_sensitivity"]?.toFloatOrNull() ?: cachedTrackpadSensitivity
-            cachedTrackpadRoot = false   // root-injection feature removed; always use InputConnection
             cachedUseIcons = cache["toolbar_use_icons"]?.let { it == "1" } ?: cachedUseIcons
         }
         reconcileShotWatcher(ctx)
@@ -511,6 +504,90 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     /** The connection our caret ops should use: the raw app IC, bypassing undo wrappers. */
     private fun caretIc(ims: InputMethodService): InputConnection? =
         rawIc ?: try { ims.currentInputConnection } catch (_: Throwable) { null }
+
+    /**
+     * Thin InputConnection adapter for the pure [TrackpadController]. All normalisation
+     * (absolute offsets, partial windows) happens in [CaretMath]; every method here is a
+     * one-to-one InputConnection call.
+     */
+    private inner class ImsEditorPort(private val ims: InputMethodService) : EditorPort {
+        override val isMultiLine: Boolean
+            get() = editorIsMultiLine
+
+        override fun extractedText(): EditorPort.ExtractedRaw? {
+            val ic = caretIc(ims) ?: return null
+            return try {
+                val ext = ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0)
+                    ?: return null
+                EditorPort.ExtractedRaw(
+                    text = ext.text?.toString(),
+                    startOffset = ext.startOffset,
+                    selectionStart = ext.selectionStart,
+                    selectionEnd = ext.selectionEnd,
+                    partial = ext.startOffset > 0,
+                )
+            } catch (_: Throwable) { null }
+        }
+
+        override fun surroundingText(before: Int, after: Int): EditorPort.SurroundingRaw? {
+            val ic = caretIc(ims) ?: return null
+            return try {
+                val st = ic.getSurroundingText(before, after, 0) ?: return null
+                EditorPort.SurroundingRaw(
+                    text = st.text?.toString(),
+                    offset = st.offset,
+                    selectionStart = st.selectionStart,
+                    selectionEnd = st.selectionEnd,
+                )
+            } catch (_: Throwable) { null }
+        }
+
+        override fun textBeforeCursor(n: Int): String? {
+            val ic = caretIc(ims) ?: return null
+            return try { ic.getTextBeforeCursor(n, 0)?.toString() } catch (_: Throwable) { null }
+        }
+
+        override fun textAfterCursor(n: Int): String? {
+            val ic = caretIc(ims) ?: return null
+            return try { ic.getTextAfterCursor(n, 0)?.toString() } catch (_: Throwable) { null }
+        }
+
+        override fun setSelection(anchor: Int, active: Int): Boolean {
+            val ic = caretIc(ims) ?: return false
+            return try {
+                ic.finishComposingText()
+                ic.setSelection(anchor, active)
+            } catch (_: Throwable) { false }
+        }
+
+        override fun sendDpad(keyCode: Int, shift: Boolean): Boolean {
+            val ic = caretIc(ims) ?: return false
+            return try {
+                val now = SystemClock.uptimeMillis()
+                if (!shift) {
+                    ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                    ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+                } else {
+                    fun ev(action: Int, code: Int, meta: Int) =
+                        KeyEvent(now, now, action, code, 0, meta)
+                    ic.sendKeyEvent(ev(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
+                    ic.sendKeyEvent(ev(KeyEvent.ACTION_DOWN, keyCode,
+                        KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON))
+                    ic.sendKeyEvent(ev(KeyEvent.ACTION_UP, keyCode,
+                        KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON))
+                    ic.sendKeyEvent(ev(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
+                }
+                true
+            } catch (_: Throwable) { false }
+        }
+
+        override fun selectedText(): String? {
+            val ic = caretIc(ims) ?: return null
+            return try { ic.getSelectedText(0)?.toString() } catch (_: Throwable) { null }
+        }
+    }
+
+    private fun editorPort(ims: InputMethodService): EditorPort = ImsEditorPort(ims)
 
     private fun loadModuleRes(ctx: Context) {
         if (moduleRes != null) return
@@ -700,7 +777,14 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                         undoSessionId++
                         shadowText = null; shadowValid = false
                         runOpen = false; lastEditMs = 0L
-                        XposedBridge.log("$TAG [KB] undo session=$undoSessionId (onStartInput, cleared)")
+                        // A new field owns a fresh gesture state: never carry the previous
+                        // field's selection anchor or single/multi-line flag across it.
+                        val ei = param.args[0] as? EditorInfo
+                        editorIsMultiLine =
+                            ((ei?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+                        selAnchor = -1
+                        try { trackpad?.onFieldChanged() } catch (_: Throwable) {}
+                        XposedBridge.log("$TAG [KB] undo session=$undoSessionId (onStartInput, cleared) multiLine=$editorIsMultiLine")
                     }
                 }
             )
@@ -717,6 +801,9 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val ims = param.thisObject as? InputMethodService ?: return
+                        // Release the trackpad's in-flight vertical key from HERE (the
+                        // selection hook), never from inside S4's onSelectionUpdate.
+                        try { trackpad?.onSelectionAck() } catch (_: Throwable) {}
                         try { onSelectionUpdate(ims) } catch (_: Throwable) {}
                     }
                 }
@@ -735,7 +822,9 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val ims = param.thisObject as? InputMethodService ?: return
                         // inputType == 0 → input restarted on something that holds no text.
-                        if ((param.args[0] as? EditorInfo)?.inputType == 0) inputRestartedNonEditable = true
+                        if ((param.args[0] as? EditorInfo)?.inputType == 0) {
+                            try { trackpad?.onInputRestartedNonEditable() } catch (_: Throwable) {}
+                        }
                         try { refreshPrefs(ims.applicationContext); registerShake(ims.applicationContext) } catch (_: Throwable) {}
                         // Screenshot capture must not depend on the toolbar being injected:
                         // the toolbar needs a real editor, and Gboard is also brought up over
@@ -1233,183 +1322,10 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         return null
     }
 
-    // ─────────────────────────────────────────────────────
-    // 2D trackpad — single DPAD step
-    //
-    // Primary: InputConnection.sendKeyEvent — instant, and crucially the TARGET
-    // app's TextView handles UP/DOWN line navigation natively (it knows its own
-    // layout/wrapping, which the IME cannot). Fallback: privileged `input keyevent`
-    // via a persistent root shell, for editors that swallow IME DPAD events.
-    // ─────────────────────────────────────────────────────
-    private fun moveCursorDpad(ims: InputMethodService, keyCode: Int) {
-        if (cachedTrackpadRoot) { rootKeyEvent(keyCode); return }
-        try {
-            val ic = caretIc(ims) ?: return
-            val now = SystemClock.uptimeMillis()
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP,   keyCode, 0))
-        } catch (_: Throwable) {}
-    }
-
-    // KeyEvent.KEYCODE_* values equal the numeric codes `input keyevent` expects.
-    // A persistent su stdin keeps this fast (no per-step process spawn for su itself).
-    private fun rootKeyEvent(keyCode: Int) {
-        try {
-            if (rootStdin == null) {
-                val proc = Runtime.getRuntime().exec("su")
-                rootStdin = proc.outputStream
-            }
-            rootStdin?.apply {
-                write("input keyevent $keyCode\n".toByteArray())
-                flush()
-            }
-        } catch (_: Throwable) {
-            rootStdin = null   // force re-open next time
-        }
-    }
-
-    // Move the caret to an absolute offset. This is the safe way to move horizontally:
-    // a DPAD at the edge of the text is left unhandled by the editor and falls through to
-    // Android's focus search, which is exactly what threw the cursor out of the composer.
-    // setSelection names an offset, the editor clamps it, and no key event is ever produced,
-    // so focus cannot move. finishComposingText() first — a live composing region fights the
-    // new selection and the editor would snap the caret back to the end of it.
-    private fun setCaret(ims: InputMethodService, offset: Int): Boolean {
-        val ic = caretIc(ims) ?: return false
-        return try {
-            ic.finishComposingText()
-            ic.setSelection(offset, offset)
-        } catch (_: Throwable) { false }
-    }
-
-    // Select-mode twin of setCaret: name BOTH ends of the selection. anchor stays put,
-    // active is the end the stick is dragging. Same reasoning as setCaret — naming
-    // offsets produces no key event, so nothing can fall through to focus search.
-    private fun setSelectionRange(ims: InputMethodService, anchor: Int, active: Int): Boolean {
-        val ic = caretIc(ims) ?: return false
-        return try {
-            ic.finishComposingText()
-            ic.setSelection(anchor, active)
-        } catch (_: Throwable) { false }
-    }
-
-    // Both ends of the current selection, or null if the editor won't report them.
-    // start/end come back in document order — which end is the anchor is OUR bookkeeping,
-    // not something the editor tells us.
-    private fun readSelection(ims: InputMethodService): IntArray? {
-        val ic = caretIc(ims) ?: return null
-        try {
-            val ext = ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0)
-            if (ext != null && ext.selectionStart >= 0 && ext.selectionEnd >= 0)
-                return intArrayOf(
-                    minOf(ext.selectionStart, ext.selectionEnd),
-                    maxOf(ext.selectionStart, ext.selectionEnd)
-                )
-        } catch (_: Throwable) {}
-        try {
-            val st = ic.getSurroundingText(0, 0, 0)
-            if (st != null && st.selectionStart >= 0 && st.selectionEnd >= 0)
-                return intArrayOf(
-                    st.offset + minOf(st.selectionStart, st.selectionEnd),
-                    st.offset + maxOf(st.selectionStart, st.selectionEnd)
-                )
-        } catch (_: Throwable) {}
-        return null
-    }
-
-    // Vertical selection: a DPAD with SHIFT held. There is no offset we could name for
-    // "one line up" (only the app knows its own wrapping), so the key stays — but the
-    // real SHIFT_LEFT down/up around it is what makes the editor extend instead of move:
-    // ArrowKeyMovementMethod reads MetaKeyKeyListener's selecting state off the buffer,
-    // which only a genuine shift press sets. The metaState on the DPAD itself is for the
-    // editors that check the event instead.
-    private fun moveCursorDpadShift(ims: InputMethodService, keyCode: Int) {
-        if (cachedTrackpadRoot) { rootShiftKeyEvent(keyCode); return }
-        try {
-            val ic = caretIc(ims) ?: return
-            val now = SystemClock.uptimeMillis()
-            fun ev(action: Int, code: Int, meta: Int) =
-                KeyEvent(now, now, action, code, 0, meta)
-            ic.sendKeyEvent(ev(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
-            ic.sendKeyEvent(ev(KeyEvent.ACTION_DOWN, keyCode, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON))
-            ic.sendKeyEvent(ev(KeyEvent.ACTION_UP,   keyCode, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON))
-            ic.sendKeyEvent(ev(KeyEvent.ACTION_UP,   KeyEvent.KEYCODE_SHIFT_LEFT, 0))
-        } catch (_: Throwable) {}
-    }
-
-    // Root fallback for the above. `input keyevent` can't hold a modifier, so this uses
-    // `input keycombination`, which presses its keycodes together.
-    private fun rootShiftKeyEvent(keyCode: Int) {
-        try {
-            if (rootStdin == null) {
-                val proc = Runtime.getRuntime().exec("su")
-                rootStdin = proc.outputStream
-            }
-            rootStdin?.apply {
-                write("input keycombination ${KeyEvent.KEYCODE_SHIFT_LEFT} $keyCode\n".toByteArray())
-                flush()
-            }
-        } catch (_: Throwable) {
-            rootStdin = null   // force re-open next time
-        }
-    }
-
-    // The whole field's text, or null if the editor won't hand it over. Grabbed ONCE per
-    // gesture - dragging the caret never edits, so one snapshot holds - and it is what
-    // lets a horizontal step land on a grapheme boundary instead of inside an emoji or
-    // between an Arabic letter and its combining mark.
-    private fun readText(ims: InputMethodService): CharSequence? {
-        val ic = caretIc(ims) ?: return null
-        return try {
-            ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0)?.text
-        } catch (_: Throwable) { null }
-    }
-
-    // Absolute caret offset, or -1 if the editor won't report it. We do NOT use this to
-    // guess boundaries from logical before/after (that's wrong under RTL, where visual
-    // DPAD direction ≠ logical direction). Instead we read it before/after a DPAD step
-    // and treat "didn't change" as the boundary — which is RTL-agnostic.
-    // Tries getExtractedText first, then getSurroundingText (apps support one or the other).
-    private fun readCaret(ims: InputMethodService): Int {
-        val ic = caretIc(ims) ?: return -1
-        try {
-            val ext = ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0)
-            if (ext != null && ext.selectionStart >= 0) return ext.selectionStart
-        } catch (_: Throwable) {}
-        try {
-            val st = ic.getSurroundingText(0, 0, 0)
-            if (st != null && st.selectionStart >= 0) return st.offset + st.selectionStart
-        } catch (_: Throwable) {}
-        return -1
-    }
-
-    // Total text length, or -1 if unknown. Lets us pre-block DOWN at end-of-text
-    // (the "caret jumps to the Send button" case) without ever sending the escaping key.
-    private fun readLen(ims: InputMethodService): Int {
-        val ic = caretIc(ims) ?: return -1
-        try {
-            val ext = ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0)
-            val t = ext?.text
-            if (t != null) return t.length
-        } catch (_: Throwable) {}
-        return -1
-    }
-
-    // First strong directional character around the caret decides L-to-R vs R-to-L,
-    // so horizontal drag maps to the correct VISUAL direction in Arabic/Hebrew fields.
-    private fun isRtlContext(ims: InputMethodService): Boolean {
-        val ic = caretIc(ims) ?: return false
-        val sample = (ic.getTextBeforeCursor(60, 0)?.toString() ?: "") +
-                     (ic.getTextAfterCursor(60, 0)?.toString() ?: "")
-        for (ch in sample) {
-            when (Character.getDirectionality(ch)) {
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT,
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
-                Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
-            }
-        }
-        return false
-    }
+    // Total text length in ABSOLUTE document coordinates, or -1 if unknown. Used by the
+    // undo validity check; the trackpad itself uses the one-snapshot edge probes instead.
+    private fun readLen(ims: InputMethodService): Int =
+        CaretMath.readSnapshot(editorPort(ims)).absoluteLength ?: -1
 
     // ── trackpad haptics ──
     private fun vib(ctx: Context): Vibrator? {
@@ -1472,34 +1388,49 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     // Cursor word movement helper
     // ─────────────────────────────────────────────────────
 
+    // Word movement and the start/end jumps: name ABSOLUTE offsets from one snapshot,
+    // finish composing through the adapter, and clamp to the snapshot. The old code mixed
+    // a window-relative ExtractedText offset with a cursor-relative read, so the caret
+    // landed somewhere else in a windowed editor.
     private fun moveCursorByWord(ims: InputMethodService, forward: Boolean) {
         try {
-            val ic = ims.currentInputConnection ?: return
+            val port = editorPort(ims)
+            val snap = CaretMath.readSnapshot(port)
+            if (!snap.hasSelection) return
+            val active = snap.active
+            val target: Int
             if (forward) {
-                // Get text after cursor to find next word boundary
-                val after = ic.getTextAfterCursor(500, 0)?.toString() ?: return
-                // Skip whitespace first, then skip non-whitespace (the word)
-                var i = 0
-                while (i < after.length && after[i].isWhitespace()) i++
-                while (i < after.length && !after[i].isWhitespace()) i++
-                if (i > 0) {
-                    val req = ExtractedTextRequest().apply { token = 0 }
-                    val cursorPos = ic.getExtractedText(req, 0)?.selectionEnd ?: return
-                    ic.setSelection(cursorPos + i, cursorPos + i)
-                }
+                val after = port.textAfterCursor(500) ?: return
+                val i = CaretMath.nextWordEnd(after, 0)
+                if (i == 0) return
+                target = active + i
             } else {
-                // Get text before cursor to find previous word boundary
-                val before = ic.getTextBeforeCursor(500, 0)?.toString() ?: return
-                var i = before.length
-                // Skip whitespace going backward, then skip non-whitespace (the word)
-                while (i > 0 && before[i - 1].isWhitespace()) i--
-                while (i > 0 && !before[i - 1].isWhitespace()) i--
-                val req = ExtractedTextRequest().apply { token = 0 }
-                val cursorPos = ic.getExtractedText(req, 0)?.selectionStart ?: return
-                val newPos = cursorPos - (before.length - i)
-                ic.setSelection(newPos, newPos)
+                val before = port.textBeforeCursor(500) ?: return
+                val i = CaretMath.previousWordStart(before, before.length)
+                if (i == before.length) return
+                target = active - (before.length - i)
             }
-        } catch (_: Throwable) {}
+            val hi = snap.absoluteLength ?: maxOf(active, target)
+            val clamped = target.coerceIn(0, hi)
+            if (clamped != active) port.setSelection(clamped, clamped)
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG [KB] word move failed: $t")
+        }
+    }
+
+    private fun moveCaretToEdge(ims: InputMethodService, toEnd: Boolean) {
+        try {
+            val port = editorPort(ims)
+            val snap = CaretMath.readSnapshot(port)
+            if (!snap.hasSelection) return
+            val target = if (!toEnd) 0 else (snap.absoluteLength ?: run {
+                val tail = port.textAfterCursor(1_000_000) ?: return
+                snap.active + tail.length
+            })
+            port.setSelection(target, target)
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG [KB] caret edge move failed: $t")
+        }
     }
 
     // ─────────────────────────────────────────────────────
@@ -1609,23 +1540,22 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                     showSelectionMenu(ctx, ims, toolbar)
                                     return@setOnTouchListener true
                                 }
-                                val before = ic.getTextBeforeCursor(200, 0)?.toString() ?: ""
-                                val trimmed = before.trimEnd()
-                                val lastSpace = trimmed.lastIndexOf(' ')
-                                    .let { if (it == -1) trimmed.lastIndexOf('\n') else it }
-                                val wordStart = if (lastSpace == -1) 0 else lastSpace + 1
-                                val wordLen = trimmed.length - wordStart
-                                if (wordLen > 0) {
-                                    val req = ExtractedTextRequest().apply { token = 0 }
-                                    val extracted = ic.getExtractedText(req, 0)
-                                    val cursorPos = extracted?.selectionStart ?: before.length
-                                    val selStart = cursorPos - (before.length - wordStart)
-                                    val selEnd = cursorPos - (before.length - trimmed.length)
+                                // Select the last word before the cursor. Boundaries treat
+                                // every whitespace as a break, and the range is translated to
+                                // ABSOLUTE offsets from the snapshot's active caret.
+                                val port = editorPort(ims)
+                                val snap = CaretMath.readSnapshot(port)
+                                val active = if (snap.hasSelection) snap.active else -1
+                                val before = port.textBeforeCursor(200) ?: ""
+                                val range = CaretMath.lastWordRange(before, before.length)
+                                if (active >= 0 && range != null) {
+                                    val selStart = active - (before.length - range.first)
+                                    val selEnd = active - (before.length - range.last - 1)
                                     if (selEnd > selStart) {
                                         // Select the last word, then show our own floating
                                         // Cut/Copy/Paste/Share bar (keyboard-rendered → works in
                                         // every app with no scope). See showSelectionMenu.
-                                        ic.setSelection(selStart, selEnd)
+                                        port.setSelection(selStart, selEnd)
                                         showSelectionMenu(ctx, ims, toolbar)
                                     }
                                 }
@@ -1656,14 +1586,8 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                 longFired = true
                                 curBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 try {
-                                    val ic = ims.currentInputConnection ?: return@postDelayed
-                                    if (forward) {
-                                        val req = ExtractedTextRequest().apply { token = 0 }
-                                        val len = ic.getExtractedText(req, 0)?.text?.length ?: 0
-                                        ic.setSelection(len, len)
-                                    } else {
-                                        ic.setSelection(0, 0)
-                                    }
+                                    // finish composing + clamp to the absolute snapshot
+                                    moveCaretToEdge(ims, toEnd = forward)
                                 } catch (_: Throwable) {}
                             }, longPressTimeout)
                         }
@@ -1717,333 +1641,42 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         }
 
         // Button 3b — 2D Trackpad 🕹️ (free cursor control)
-        // Press-and-hold + drag: X drag → LEFT/RIGHT, Y drag → UP/DOWN (true multi-line,
-        // navigated natively by the target editor). DPAD events go through the
-        // InputConnection by default (instant); optional root fallback for stubborn apps.
+        // Press-and-hold + drag: X → setSelection by grapheme, Y → one line at a time on a
+        // multi-line field (native DPAD) or start/end on a single-line field. The pure
+        // TrackpadController owns the gesture; this listener only feeds it pointer events.
         if (cachedBtnTrackpad) {
             val btn = makeBtn("🕹️")
-            var active = false
-            var lastX = 0f; var lastY = 0f
-            var accX = 0f;  var accY = 0f
-            var steps = 0
-            // Per-gesture state, seeded ONCE on ACTION_DOWN. During a continuous drag we
-            // track the caret INTERNALLY (predIndex) and never re-read the editor per step —
-            // a per-step read lags behind a fast flick, so recomputing from it snapped the
-            // cursor backward (the rubber-band). The only reads are grab, release, and one
-            // resync after each vertical line change (line layout is owned by the app).
-            var predIndex = -1        // internally-tracked caret offset (-1 = unknown at grab)
-                                      // in select mode this is the ACTIVE end of the selection
-            var anchor = -1           // select mode: the fixed end (-1 = plain caret dragging)
-            var textLen = -1          // total length (-1 = unknown → no right-edge detection)
-            var rtl = false           // RTL field → DPAD_RIGHT decreases the logical index
-            var canTrack = false      // true once we have a valid caret to count from
-            var escaped = false       // focus left the editor → send nothing more this gesture
-            var needsResync = false   // a vertical DPAD moved the caret; re-read before naming an offset
-            var gestureText: CharSequence? = null   // one snapshot per gesture, for grapheme steps
-            var graphemes: BreakIterator? = null    // grapheme boundaries over gestureText
-            val blocked = HashSet<Int>()   // directions parked at a boundary this gesture
+            val controller = TrackpadController(
+                port = editorPort(ims),
+                haptics = object : TrackpadHaptics {
+                    override fun grab() = hapticHeavy(ctx)
+                    override fun tick() = hapticTick(ctx)
+                    override fun boundary() = hapticBoundary(ctx)
+                },
+                now = { SystemClock.uptimeMillis() },
+                log = { XposedBridge.log("$TAG [KB] $it") },
+            )
+            controller.onRequestSelectionMenu = { showSelectionMenu(ctx, ims, toolbar) }
+            trackpad = controller
             btn.setOnTouchListener { v, e ->
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        active = true; accX = 0f; accY = 0f; steps = 0
-                        lastX = e.rawX; lastY = e.rawY
-                        blocked.clear(); escaped = false; needsResync = false; inputRestartedNonEditable = false
-                        // Select mode seeds two offsets, not one. A selection already on
-                        // screen whose anchor we recognise is CONTINUED (so a second grab
-                        // keeps growing the same highlight); anything else re-anchors here.
-                        val sel = if (selectModeOn) readSelection(ims) else null
-                        if (sel != null) {
-                            when {
-                                sel[0] == sel[1]    -> { anchor = sel[0]; predIndex = sel[0] }
-                                selAnchor == sel[1] -> { anchor = sel[1]; predIndex = sel[0] }
-                                else                -> { anchor = sel[0]; predIndex = sel[1] }
-                            }
-                            selAnchor = anchor
-                        } else {
-                            // Not in select mode, or the editor won't report a selection —
-                            // fall back to plain caret dragging rather than guess an anchor.
-                            anchor = -1
-                            predIndex = readCaret(ims)
-                            if (!selectModeOn) selAnchor = -1
-                        }
-                        rtl = isRtlContext(ims)
-                        gestureText = readText(ims)
-                        textLen = gestureText?.length ?: readLen(ims)
-                        graphemes = gestureText?.let { t ->
-                            try { BreakIterator.getCharacterInstance().apply { setText(t.toString()) } }
-                            catch (_: Throwable) { null }
-                        }
-                        canTrack = predIndex >= 0
-                        hapticHeavy(ctx)   // heavy "pop" on grab
+                        controller.selectMode = selectModeOn
+                        controller.sensitivity = cachedTrackpadSensitivity
+                        controller.persistedAnchor = selAnchor
+                        controller.onDown(e.rawX, e.rawY)
                         // Keep the gesture ours — don't let the keyboard layout steal the drag.
                         v.parent?.requestDisallowInterceptTouchEvent(true)
-                        XposedBridge.log("$TAG [KB] trackpad DOWN caret=$predIndex anchor=$anchor sel=$selectModeOn len=$textLen rtl=$rtl track=$canTrack root=$cachedTrackpadRoot")
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (!active || escaped) return@setOnTouchListener true
-                        accX += e.rawX - lastX
-                        accY += e.rawY - lastY
-                        lastX = e.rawX; lastY = e.rawY
-                        val sens = cachedTrackpadSensitivity.coerceIn(0.25f, 6f)
-                        val stepX = TRACKPAD_STEP_X / sens
-                        val stepY = TRACKPAD_STEP_Y / sens
-
-                        // A restart with inputType == 0 means a DPAD may have just handed
-                        // focus to a neighbouring view. It also fires spuriously (Snapchat
-                        // restarts input mid-gesture while the composer keeps focus), so
-                        // confirm with ONE caret read before abandoning the gesture. Costs
-                        // nothing on the normal path — it only reads when the flag is up.
-                        fun fieldLost(): Boolean {
-                            if (escaped) return true
-                            if (!inputRestartedNonEditable) return false
-                            inputRestartedNonEditable = false
-                            if (readCaret(ims) >= 0) return false      // spurious restart
-                            escaped = true; hapticBoundary(ctx)
-                            XposedBridge.log("$TAG [KB] trackpad ESCAPED (input restarted with no text field) steps=$steps")
-                            return true
-                        }
-
-                        // -- Horizontal: setSelection, not DPAD --------------------------
-                        // Android's Selection.moveLeft/moveRight return false once the caret is
-                        // at the end of the text. An unhandled DPAD falls through to focus
-                        // search, which hands focus to a neighbouring view - the escape. Naming
-                        // an absolute offset removes the key event entirely, so there is nothing
-                        // to fall through, and it is exact: the +/-1 bookkeeping the old path
-                        // kept drifted under RTL until the caret and predIndex disagreed.
-                        // One IC call per touch event now, not one per step.
-                        // One offset step, measured in grapheme clusters. Stepping by raw
-                        // index would drop the caret inside an emoji (two chars) or between
-                        // an Arabic letter and its combining mark - the editor accepts that
-                        // offset, and the next keystroke splits the character. Falls back to
-                        // raw indices only when the editor refused to hand over its text.
-                        fun stepOffset(from: Int, delta: Int): Int {
-                            val limit = if (textLen >= 0) textLen else Int.MAX_VALUE
-                            val bi  = graphemes
-                            val len = gestureText?.length
-                            if (bi == null || len == null) return (from + delta).coerceIn(0, limit)
-                            return try {
-                                var idx = from.coerceIn(0, len)
-                                var n = kotlin.math.abs(delta)
-                                while (n > 0) {
-                                    // following()/preceding() snap to the nearest boundary even
-                                    // when idx is mid-cluster, so this self-corrects.
-                                    val next = if (delta > 0) bi.following(idx) else bi.preceding(idx)
-                                    if (next == BreakIterator.DONE) break   // start/end of text
-                                    idx = next; n--
-                                }
-                                idx.coerceIn(0, limit)
-                            } catch (_: Throwable) { (from + delta).coerceIn(0, limit) }
-                        }
-
-                        // Some editors report nothing until they have been touched, so a failed
-                        // read at grab time must not freeze the stick for the whole gesture.
-                        fun ensureCaret(): Boolean {
-                            if (canTrack) return true
-                            val c = readCaret(ims)
-                            if (c < 0) return false
-                            predIndex = c; canTrack = true
-                            if (textLen < 0) textLen = readLen(ims)
-                            return true
-                        }
-
-                        // Re-read the offset the stick is steering after the app moved it
-                        // (a vertical step). Outside select mode that is just the caret;
-                        // inside it, it is whichever end of the selection is NOT the anchor.
-                        fun resyncActive(): Boolean {
-                            if (selectModeOn && anchor >= 0) {
-                                val s = readSelection(ims) ?: return false
-                                when {
-                                    // Collapsed. Either the caret came home to the anchor
-                                    // (a genuine empty selection), or this editor ignored the
-                                    // SHIFT and just MOVED the caret a line. The second case is
-                                    // repairable and common: the app has already done the part
-                                    // only it can do — placing the caret on the right line —
-                                    // so we simply rebuild the range around it. That makes
-                                    // vertical selection work even where shift is swallowed.
-                                    s[0] == s[1] -> {
-                                        predIndex = s[0]
-                                        if (predIndex != anchor) {
-                                            setSelectionRange(ims, anchor, predIndex)
-                                            XposedBridge.log("$TAG [KB] trackpad V-repair anchor=$anchor active=$predIndex")
-                                        }
-                                    }
-                                    s[0] == anchor -> predIndex = s[1]
-                                    s[1] == anchor -> predIndex = s[0]
-                                    // Neither end is ours any more (the editor re-selected
-                                    // on its own). Adopt what it reports rather than yank
-                                    // the highlight back to a stale anchor.
-                                    else -> { anchor = s[0]; selAnchor = anchor; predIndex = s[1] }
-                                }
-                                return true
-                            }
-                            val c = readCaret(ims)
-                            if (c < 0) return false
-                            predIndex = c
-                            return true
-                        }
-
-                        fun applyHoriz(visualSteps: Int): Boolean {
-                            if (fieldLost() || visualSteps == 0) return false
-                            if (!canTrack) return false   // no caret to name - never guess an offset
-                            if (needsResync) {
-                                // A vertical DPAD just moved the caret somewhere only the app
-                                // knows. Re-read before naming an offset, or we would yank the
-                                // caret back to a stale one.
-                                if (!resyncActive()) { canTrack = false; return false }
-                                needsResync = false
-                            }
-                            // In an RTL field a drag to the visual right walks the logical index
-                            // down, so the sign flips.
-                            val delta  = if (rtl) -visualSteps else visualSteps
-                            val target = stepOffset(predIndex, delta)
-                            if (target == predIndex) {
-                                hapticBoundary(ctx)
-                                XposedBridge.log("$TAG [KB] trackpad H-edge pred=$predIndex len=$textLen")
-                                return false
-                            }
-                            // Select mode names both ends; plain mode collapses onto one.
-                            val moved = if (selectModeOn && anchor >= 0)
-                                setSelectionRange(ims, anchor, target)
-                            else
-                                setCaret(ims, target)
-                            if (!moved) { canTrack = false; return false }
-                            steps += kotlin.math.abs(target - predIndex)
-                            predIndex = target
-                            hapticTick(ctx)
-                            XposedBridge.log("$TAG [KB] trackpad H-set pred=$predIndex anchor=$anchor")
-                            return true
-                        }
-
-                        // The two cases setSelection cannot serve: root injection mode (the
-                        // InputConnection is bypassed on purpose) and editors that never report
-                        // a caret, where there is no offset to name. Both keep the legacy
-                        // per-step DPAD path, with 3.2.2's guards bounding the damage.
-                        fun emitHorizKey(keyCode: Int): Boolean {
-                            if (fieldLost() || keyCode in blocked) return false
-                            if (canTrack) {
-                                val atLeftEdge  = predIndex <= 0
-                                val atRightEdge = textLen >= 0 && predIndex >= textLen
-                                val escapes = when (keyCode) {
-                                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (rtl) atLeftEdge else atRightEdge
-                                    KeyEvent.KEYCODE_DPAD_LEFT  -> if (rtl) atRightEdge else atLeftEdge
-                                    else -> false
-                                }
-                                if (escapes) {
-                                    blocked.add(keyCode); hapticBoundary(ctx)
-                                    XposedBridge.log("$TAG [KB] trackpad PRE-boundary key=$keyCode pred=$predIndex len=$textLen")
-                                    return false
-                                }
-                            }
-                            // Shift-DPAD when selecting: this path is only reached in root
-                            // mode or when the caret is unreadable, so there is no offset to
-                            // name — the modifier is the only way to extend instead of move.
-                            if (selectModeOn) moveCursorDpadShift(ims, keyCode)
-                            else             moveCursorDpad(ims, keyCode)
-                            steps++
-                            if (canTrack) {
-                                predIndex += when (keyCode) {
-                                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (rtl) -1 else 1
-                                    else                        -> if (rtl) 1 else -1
-                                }
-                                if (predIndex < 0) predIndex = 0
-                                if (textLen >= 0 && predIndex > textLen) predIndex = textLen
-                            }
-                            blocked.remove(if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-                                KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
-                            hapticTick(ctx)
-                            return true
-                        }
-
-                        // -- Vertical: still a DPAD, but one key in flight at a time -----
-                        // Only the app knows its own soft-wrap layout, so there is no offset we
-                        // could name for "one line up". Selection.moveUp returns false - and so
-                        // escapes - only when the caret is ALREADY at offset 0; moveDown likewise
-                        // at textLen. The old code tested exactly that and still let the escape
-                        // through, because the burst loop fired several keys per touch event while
-                        // sendKeyEvent is asynchronous: the app was a key or two behind, so the
-                        // offset being tested was stale. Sending at most one key per event, gated
-                        // on a caret read taken immediately before it, makes the test mean
-                        // something again.
-                        fun emitVert(keyCode: Int): Boolean {
-                            if (fieldLost() || keyCode in blocked) return false
-                            if (!resyncActive()) {
-                                canTrack = false; escaped = true; hapticBoundary(ctx)
-                                XposedBridge.log("$TAG [KB] trackpad ESCAPED key=$keyCode (caret unreadable)")
-                                return false
-                            }
-                            val now = predIndex
-                            canTrack = true; needsResync = false
-                            val escapes = when (keyCode) {
-                                KeyEvent.KEYCODE_DPAD_UP   -> now <= 0
-                                KeyEvent.KEYCODE_DPAD_DOWN -> textLen >= 0 && now >= textLen
-                                else -> false
-                            }
-                            if (escapes) {
-                                blocked.add(keyCode); hapticBoundary(ctx)
-                                XposedBridge.log("$TAG [KB] trackpad V-boundary key=$keyCode pred=$now len=$textLen")
-                                return false
-                            }
-                            if (selectModeOn && anchor >= 0) moveCursorDpadShift(ims, keyCode)
-                            else                            moveCursorDpad(ims, keyCode)
-                            steps++
-                            hapticTick(ctx)
-                            needsResync = true      // the app owns the new offset now
-                            blocked.remove(KeyEvent.KEYCODE_DPAD_LEFT)
-                            blocked.remove(KeyEvent.KEYCODE_DPAD_RIGHT)
-                            XposedBridge.log("$TAG [KB] trackpad V-step key=$keyCode from=$now")
-                            return true
-                        }
-
-                        // Horizontal drains fully - setSelection is one call regardless of
-                        // distance, so a fast flick costs no more than a slow one.
-                        var hSteps = 0
-                        while (accX >= stepX)  { hSteps++; accX -= stepX }
-                        while (accX <= -stepX) { hSteps--; accX += stepX }
-                        if (hSteps != 0) {
-                            val exact = !cachedTrackpadRoot && ensureCaret()
-                            val ok = if (exact) applyHoriz(hSteps) else {
-                                val key = if (hSteps > 0) KeyEvent.KEYCODE_DPAD_RIGHT
-                                          else            KeyEvent.KEYCODE_DPAD_LEFT
-                                var any = false
-                                repeat(kotlin.math.abs(hSteps)) { if (emitHorizKey(key)) any = true }
-                                any
-                            }
-                            if (!ok) accX = 0f
-                        }
-
-                        // Vertical takes ONE step per event and caps the leftover, so a fast
-                        // flick cannot build a backlog that keeps firing after the finger stops.
-                        if (accY >= stepY) {
-                            if (emitVert(KeyEvent.KEYCODE_DPAD_DOWN)) accY = (accY - stepY).coerceAtMost(stepY)
-                            else accY = 0f
-                        } else if (accY <= -stepY) {
-                            if (emitVert(KeyEvent.KEYCODE_DPAD_UP)) accY = (accY + stepY).coerceAtLeast(-stepY)
-                            else accY = 0f
-                        }
+                        controller.onMove(e.rawX, e.rawY)
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        active = false
                         v.parent?.requestDisallowInterceptTouchEvent(false)
-                        // Remember the anchor so the next grab keeps growing THIS highlight
-                        // instead of collapsing it and starting over.
-                        if (selectModeOn && anchor >= 0) selAnchor = anchor
-                        // One resync on release to absorb any drift from internal counting.
-                        val finalCaret = readCaret(ims)
-                        XposedBridge.log("$TAG [KB] trackpad UP steps=$steps pred=$predIndex anchor=$anchor actual=$finalCaret escaped=$escaped root=$cachedTrackpadRoot")
-                        // Selecting is nearly always the first half of "copy this" — so the
-                        // action bar comes to the finger instead of costing another tap.
-                        // steps > 0 keeps a stray tap on the stick from popping it, and the
-                        // getSelectedText check keeps it shut when the drag selected nothing.
-                        if (selectModeOn && !escaped && steps > 0) {
-                            val sel = try { ims.currentInputConnection?.getSelectedText(0) }
-                                      catch (_: Throwable) { null }
-                            if (!sel.isNullOrEmpty()) {
-                                XposedBridge.log("$TAG [KB] select mode: opening action bar len=${sel.length}")
-                                showSelectionMenu(ctx, ims, toolbar)
-                            }
-                        }
+                        controller.onUp()
+                        selAnchor = controller.persistedAnchor
                         true
                     }
                     else -> false

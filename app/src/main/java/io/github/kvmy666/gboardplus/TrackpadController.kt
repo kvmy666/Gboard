@@ -1,8 +1,8 @@
 package io.github.kvmy666.gboardplus
 
-import java.text.BreakIterator
-
-/** Haptic callbacks the controller fires; the hook maps these to the module's vibrator. */
+/**
+ * Haptic callbacks the controller fires; the hook maps these to the module's vibrator.
+ */
 interface TrackpadHaptics {
     /** Heavy "pop" on grab. */
     fun grab()
@@ -13,12 +13,16 @@ interface TrackpadHaptics {
 }
 
 /**
- * The two-dimensional trackpad gesture, extracted verbatim from buildToolbar so it can be
+ * The two-dimensional trackpad gesture, extracted from buildToolbar so it can be
  * unit-tested over an [EditorPort]. One instance per toolbar build; the selection anchor
  * is carried in [persistedAnchor] across gestures (the hook keeps it in `selAnchor`).
  *
- * This first version deliberately reproduces the shipped behaviour, including its known
- * boundary bugs, so the target tests can be shown red before the fixes land.
+ * Invariants enforced here:
+ *  - one [CaretMath.readSnapshot] per grab (absolute offsets, no relative/absolute mix);
+ *  - horizontal always names offsets with setSelection and steps by grapheme clusters;
+ *  - a single-line field never receives a vertical DPAD;
+ *  - a multi-line field has at most one vertical key in flight, released by the next
+ *    onUpdateSelection ack or a 150 ms timeout, and never sends one at a probed edge.
  */
 class TrackpadController(
     private val port: EditorPort,
@@ -31,6 +35,7 @@ class TrackpadController(
         const val STEP_Y = 22f
         const val VERT_TIMEOUT_MS = 150L
         private const val TICK_MIN_GAP_MS = 14L
+        private const val TAIL_PROBE = 1_000_000
     }
 
     var selectMode: Boolean = false
@@ -52,15 +57,15 @@ class TrackpadController(
     private var accY = 0f
     private var predIndex = -1
     private var anchor = -1
-    private var textLen = -1
     private var rtl = false
     private var canTrack = false
     private var needsResync = false
-    private var gestureText: CharSequence? = null
-    private var graphemes: BreakIterator? = null
+    private var snapshot: EditorSnapshot = EditorSnapshot.UNREADABLE
     private val blocked = HashSet<Int>()
     private var inputRestart = false
     private var lastTickMs = 0L
+    private var vertInFlight = false
+    private var vertSentAt = 0L
 
     // ── gesture lifecycle ───────────────────────────────────────────────
 
@@ -69,31 +74,30 @@ class TrackpadController(
         accX = 0f; accY = 0f; steps = 0
         lastX = rawX; lastY = rawY
         blocked.clear(); escaped = false; needsResync = false; inputRestart = false
-        // Select mode seeds two offsets, not one. A selection already on screen whose
-        // anchor we recognise is CONTINUED; anything else re-anchors here.
-        val sel = if (selectMode) readSelection() else null
-        if (sel != null) {
+        vertInFlight = false; vertSentAt = 0L
+
+        // ONE read per grab. Absolute offsets, partial flag and known length all come out
+        // of this snapshot; nothing below re-reads the editor to seed the gesture.
+        snapshot = CaretMath.readSnapshot(port)
+
+        if (selectMode && snapshot.hasSelection) {
+            val lo = minOf(snapshot.selectionStart, snapshot.selectionEnd)
+            val hi = maxOf(snapshot.selectionStart, snapshot.selectionEnd)
             when {
-                sel[0] == sel[1] -> { anchor = sel[0]; predIndex = sel[0] }
-                persistedAnchor == sel[1] -> { anchor = sel[1]; predIndex = sel[0] }
-                else -> { anchor = sel[0]; predIndex = sel[1] }
+                lo == hi -> { anchor = lo; predIndex = lo }
+                persistedAnchor == hi -> { anchor = hi; predIndex = lo }
+                else -> { anchor = lo; predIndex = hi }
             }
             persistedAnchor = anchor
         } else {
             anchor = -1
-            predIndex = readCaret()
+            predIndex = if (snapshot.hasSelection) snapshot.active else -1
             if (!selectMode) persistedAnchor = -1
         }
-        rtl = isRtlContext()
-        gestureText = readText()
-        textLen = gestureText?.length ?: readLen()
-        graphemes = gestureText?.let { t ->
-            try { BreakIterator.getCharacterInstance().apply { setText(t.toString()) } }
-            catch (_: Throwable) { null }
-        }
+        rtl = snapshot.hasSelection && CaretMath.paragraphIsRtl(snapshot, predIndex)
         canTrack = predIndex >= 0
         haptics.grab()
-        log("trackpad DOWN caret=$predIndex anchor=$anchor sel=$selectMode len=$textLen rtl=$rtl track=$canTrack")
+        log("trackpad DOWN caret=$predIndex anchor=$anchor sel=$selectMode len=${snapshot.absoluteLength} rtl=$rtl track=$canTrack")
     }
 
     fun onMove(rawX: Float, rawY: Float) {
@@ -105,6 +109,10 @@ class TrackpadController(
         val stepX = STEP_X / sens
         val stepY = STEP_Y / sens
 
+        if (vertInFlight && now() - vertSentAt > VERT_TIMEOUT_MS) {
+            vertInFlight = false
+            needsResync = true
+        }
         if (fieldLost()) return
 
         // Horizontal drains fully — setSelection is one call regardless of distance.
@@ -112,14 +120,7 @@ class TrackpadController(
         while (accX >= stepX)  { hSteps++; accX -= stepX }
         while (accX <= -stepX) { hSteps--; accX += stepX }
         if (hSteps != 0) {
-            val exact = ensureCaret()
-            val ok = if (exact) applyHoriz(hSteps) else {
-                val key = if (hSteps > 0) KeyCodes.DPAD_RIGHT else KeyCodes.DPAD_LEFT
-                var any = false
-                repeat(kotlin.math.abs(hSteps)) { if (emitHorizKey(key)) any = true }
-                any
-            }
-            if (!ok) accX = 0f
+            if (!applyHoriz(hSteps)) accX = 0f
         }
 
         // Vertical takes ONE step per event and caps the leftover.
@@ -135,7 +136,7 @@ class TrackpadController(
     fun onUp() {
         active = false
         if (selectMode && anchor >= 0) persistedAnchor = anchor
-        val finalCaret = readCaret()
+        val finalCaret = CaretMath.readSnapshot(port).active
         log("trackpad UP steps=$steps pred=$predIndex anchor=$anchor actual=$finalCaret escaped=$escaped")
         if (selectMode && !escaped && steps > 0) {
             val sel = try { port.selectedText() } catch (_: Throwable) { null }
@@ -156,14 +157,20 @@ class TrackpadController(
         needsResync = false
         escaped = false
         inputRestart = false
-        gestureText = null
-        graphemes = null
-        textLen = -1
+        snapshot = EditorSnapshot.UNREADABLE
+        blocked.clear()
+        vertInFlight = false
+        vertSentAt = 0L
+        accX = 0f; accY = 0f; steps = 0
     }
 
-    /** onUpdateSelection: a vertical key the app has now applied. */
+    /** onUpdateSelection: the app has applied the vertical key we sent, so release it. */
     fun onSelectionAck() {
-        // Verbatim behaviour had no ack; the fix uses it to release the in-flight key.
+        if (vertInFlight) {
+            vertInFlight = false
+            needsResync = true
+            log("trackpad V-ack")
+        }
     }
 
     /** onStartInputView with inputType == 0. */
@@ -180,84 +187,15 @@ class TrackpadController(
         haptics.tick()
     }
 
-    // ── reads (verbatim shipped behaviour) ──────────────────────────────
-
-    // Both ends of the current selection, or null. Extracted offsets are used RELATIVE,
-    // exactly as shipped; surrounding offsets are absolute.
-    private fun readSelection(): IntArray? {
-        try {
-            val ext = port.extractedText()
-            if (ext != null && ext.selectionStart >= 0 && ext.selectionEnd >= 0)
-                return intArrayOf(
-                    minOf(ext.selectionStart, ext.selectionEnd),
-                    maxOf(ext.selectionStart, ext.selectionEnd),
-                )
-        } catch (_: Throwable) {}
-        try {
-            val st = port.surroundingText(0, 0)
-            if (st != null && st.selectionStart >= 0 && st.selectionEnd >= 0)
-                return intArrayOf(
-                    st.offset + minOf(st.selectionStart, st.selectionEnd),
-                    st.offset + maxOf(st.selectionStart, st.selectionEnd),
-                )
-        } catch (_: Throwable) {}
-        return null
-    }
-
-    private fun readCaret(): Int {
-        try {
-            val ext = port.extractedText()
-            if (ext != null && ext.selectionStart >= 0) return ext.selectionStart
-        } catch (_: Throwable) {}
-        try {
-            val st = port.surroundingText(0, 0)
-            if (st != null && st.selectionStart >= 0) return st.offset + st.selectionStart
-        } catch (_: Throwable) {}
-        return -1
-    }
-
-    private fun readText(): CharSequence? = try { port.extractedText()?.text } catch (_: Throwable) { null }
-
-    private fun readLen(): Int = try { port.extractedText()?.text?.length ?: -1 } catch (_: Throwable) { -1 }
-
-    private fun isRtlContext(): Boolean {
-        val sample = (port.textBeforeCursor(60)?.toString() ?: "") +
-                     (port.textAfterCursor(60)?.toString() ?: "")
-        for (ch in sample) {
-            when (Character.getDirectionality(ch)) {
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT,
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
-                Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
-            }
-        }
-        return false
-    }
-
-    // ── movement helpers (verbatim) ─────────────────────────────────────
-
-    private fun stepOffset(from: Int, delta: Int): Int {
-        val limit = if (textLen >= 0) textLen else Int.MAX_VALUE
-        val bi = graphemes
-        val len = gestureText?.length
-        if (bi == null || len == null) return (from + delta).coerceIn(0, limit)
-        return try {
-            var idx = from.coerceIn(0, len)
-            var n = kotlin.math.abs(delta)
-            while (n > 0) {
-                val next = if (delta > 0) bi.following(idx) else bi.preceding(idx)
-                if (next == BreakIterator.DONE) break
-                idx = next; n--
-            }
-            idx.coerceIn(0, limit)
-        } catch (_: Throwable) { (from + delta).coerceIn(0, limit) }
-    }
+    // ── snapshot helpers ────────────────────────────────────────────────
 
     private fun ensureCaret(): Boolean {
         if (canTrack) return true
-        val c = readCaret()
-        if (c < 0) return false
-        predIndex = c; canTrack = true
-        if (textLen < 0) textLen = readLen()
+        val s = CaretMath.readSnapshot(port)
+        if (!s.hasSelection) return false
+        snapshot = s
+        predIndex = s.active
+        canTrack = true
         return true
     }
 
@@ -265,48 +203,52 @@ class TrackpadController(
         if (escaped) return true
         if (!inputRestart) return false
         inputRestart = false
-        if (readCaret() >= 0) return false
+        if (CaretMath.readSnapshot(port).active >= 0) return false
         escaped = true
         haptics.boundary()
         log("trackpad ESCAPED (input restarted with no text field) steps=$steps")
         return true
     }
 
-    private fun resyncActive(): Boolean {
+    private fun resync(): Boolean {
+        val s = CaretMath.readSnapshot(port)
+        if (!s.hasSelection) return false
+        snapshot = s
         if (selectMode && anchor >= 0) {
-            val s = readSelection() ?: return false
             when {
-                s[0] == s[1] -> {
-                    predIndex = s[0]
+                // Collapsed: the editor ignored SHIFT and just moved the caret. Rebuild the
+                // range around it, which is the part only the app could do (place the caret).
+                s.selectionStart == s.selectionEnd -> {
+                    predIndex = s.selectionStart
                     if (predIndex != anchor) {
                         port.setSelection(anchor, predIndex)
                         log("trackpad V-repair anchor=$anchor active=$predIndex")
                     }
                 }
-                s[0] == anchor -> predIndex = s[1]
-                s[1] == anchor -> predIndex = s[0]
-                else -> { anchor = s[0]; persistedAnchor = anchor; predIndex = s[1] }
+                s.selectionStart == anchor -> predIndex = s.selectionEnd
+                s.selectionEnd == anchor -> predIndex = s.selectionStart
+                else -> { anchor = s.selectionStart; persistedAnchor = anchor; predIndex = s.selectionEnd }
             }
-            return true
+        } else {
+            predIndex = s.active
         }
-        val c = readCaret()
-        if (c < 0) return false
-        predIndex = c
         return true
     }
 
+    // ── horizontal: offsets only ────────────────────────────────────────
+
     private fun applyHoriz(visualSteps: Int): Boolean {
         if (visualSteps == 0) return false
-        if (!canTrack) return false
+        if (!canTrack && !ensureCaret()) return false
         if (needsResync) {
-            if (!resyncActive()) { canTrack = false; return false }
+            if (!resync()) { canTrack = false; return false }
             needsResync = false
         }
         val delta = if (rtl) -visualSteps else visualSteps
-        val target = stepOffset(predIndex, delta)
+        val target = CaretMath.stepGraphemes(snapshot, predIndex, delta)
         if (target == predIndex) {
             haptics.boundary()
-            log("trackpad H-edge pred=$predIndex len=$textLen")
+            log("trackpad H-edge pred=$predIndex len=${snapshot.absoluteLength}")
             return false
         }
         val moved = if (selectMode && anchor >= 0)
@@ -316,71 +258,113 @@ class TrackpadController(
         if (!moved) { canTrack = false; return false }
         steps += kotlin.math.abs(target - predIndex)
         predIndex = target
+        // A horizontal move means the caret is no longer parked at the old edge.
+        blocked.remove(KeyCodes.DPAD_UP)
+        blocked.remove(KeyCodes.DPAD_DOWN)
         tick()
         log("trackpad H-set pred=$predIndex anchor=$anchor")
         return true
     }
 
-    private fun emitHorizKey(keyCode: Int): Boolean {
-        if (keyCode in blocked) return false
-        if (canTrack) {
-            val atLeftEdge = predIndex <= 0
-            val atRightEdge = textLen >= 0 && predIndex >= textLen
-            val escapes = when (keyCode) {
-                KeyCodes.DPAD_RIGHT -> if (rtl) atLeftEdge else atRightEdge
-                KeyCodes.DPAD_LEFT -> if (rtl) atRightEdge else atLeftEdge
-                else -> false
-            }
-            if (escapes) {
-                blocked.add(keyCode)
-                haptics.boundary()
-                log("trackpad PRE-boundary key=$keyCode pred=$predIndex len=$textLen")
-                return false
-            }
-        }
-        port.sendDpad(keyCode, selectMode)
-        steps++
-        if (canTrack) {
-            predIndex += when (keyCode) {
-                KeyCodes.DPAD_RIGHT -> if (rtl) -1 else 1
-                else -> if (rtl) 1 else -1
-            }
-            if (predIndex < 0) predIndex = 0
-            if (textLen >= 0 && predIndex > textLen) predIndex = textLen
-        }
-        blocked.remove(if (keyCode == KeyCodes.DPAD_RIGHT) KeyCodes.DPAD_LEFT else KeyCodes.DPAD_RIGHT)
-        tick()
-        return true
-    }
+    // ── vertical ────────────────────────────────────────────────────────
 
     private fun emitVert(keyCode: Int): Boolean {
         if (keyCode in blocked) return false
-        if (!resyncActive()) {
-            canTrack = false; escaped = true
-            haptics.boundary()
+        if (vertInFlight) {
+            if (now() - vertSentAt <= VERT_TIMEOUT_MS) return false
+            vertInFlight = false
+            needsResync = true
+        }
+        if (!canTrack && !ensureCaret()) {
+            escaped = true; haptics.boundary()
             log("trackpad ESCAPED key=$keyCode (caret unreadable)")
             return false
         }
-        val nowPos = predIndex
-        canTrack = true; needsResync = false
-        val escapes = when (keyCode) {
-            KeyCodes.DPAD_UP -> nowPos <= 0
-            KeyCodes.DPAD_DOWN -> textLen >= 0 && nowPos >= textLen
-            else -> false
+        if (needsResync) {
+            if (!resync()) {
+                canTrack = false; escaped = true; haptics.boundary()
+                log("trackpad ESCAPED key=$keyCode (resync failed)")
+                return false
+            }
+            needsResync = false
         }
-        if (escapes) {
+        return if (port.isMultiLine) emitVertMultiLine(keyCode) else emitVertSingleLine(keyCode)
+    }
+
+    /**
+     * Single-line: vertical is start/end, named with setSelection. A vertical DPAD on a
+     * one-line field is the case that fell through to focus search.
+     */
+    private fun emitVertSingleLine(keyCode: Int): Boolean {
+        val caret = predIndex
+        val atEdge: Boolean
+        val target: Int
+        if (keyCode == KeyCodes.DPAD_UP) {
+            atEdge = port.textBeforeCursor(1) == ""
+            target = 0
+        } else {
+            atEdge = port.textAfterCursor(1) == ""
+            val len = snapshot.absoluteLength
+            target = when {
+                len != null -> len
+                else -> {
+                    val tail = port.textAfterCursor(TAIL_PROBE)
+                    if (tail != null) caret + tail.length else -1
+                }
+            }
+        }
+        if (atEdge || target < 0 || target == caret) {
             blocked.add(keyCode)
             haptics.boundary()
-            log("trackpad V-boundary key=$keyCode pred=$nowPos len=$textLen")
+            log("trackpad V-boundary key=$keyCode pred=$caret single")
             return false
         }
-        port.sendDpad(keyCode, selectMode && anchor >= 0)
+        val moved = if (selectMode && anchor >= 0)
+            port.setSelection(anchor, target)
+        else
+            port.setSelection(target, target)
+        if (!moved) { canTrack = false; return false }
+        steps++
+        predIndex = target
+        blocked.remove(KeyCodes.DPAD_LEFT)
+        blocked.remove(KeyCodes.DPAD_RIGHT)
+        tick()
+        log("trackpad V-step key=$keyCode from=$caret to=$target single")
+        return true
+    }
+
+    /**
+     * Multi-line: the app owns its wrapping, so a DPAD is still the only way to change
+     * line. One key in flight at most; the edge probe prevents the escaping key.
+     */
+    private fun emitVertMultiLine(keyCode: Int): Boolean {
+        val probe = if (keyCode == KeyCodes.DPAD_UP) port.textBeforeCursor(1)
+                    else port.textAfterCursor(1)
+        if (probe == null) {
+            escaped = true; haptics.boundary()
+            log("trackpad ESCAPED key=$keyCode (edge unreadable)")
+            return false
+        }
+        if (probe.isEmpty()) {
+            blocked.add(keyCode)
+            haptics.boundary()
+            log("trackpad V-boundary key=$keyCode pred=$predIndex")
+            return false
+        }
+        // Mark in flight BEFORE delivery so an editor that acks synchronously is not missed.
+        vertInFlight = true
+        vertSentAt = now()
+        if (!port.sendDpad(keyCode, selectMode && anchor >= 0)) {
+            vertInFlight = false
+            canTrack = false
+            return false
+        }
         steps++
         tick()
         needsResync = true
         blocked.remove(KeyCodes.DPAD_LEFT)
         blocked.remove(KeyCodes.DPAD_RIGHT)
-        log("trackpad V-step key=$keyCode from=$nowPos")
+        log("trackpad V-step key=$keyCode from=$predIndex")
         return true
     }
 }
