@@ -18,7 +18,7 @@
                 <set android:ordering="together">
                                         <objectAnimator
                         android:propertyName="translationX"
-                        android:valueFrom="0"
+                        android:valueFrom="-2"
                         android:valueTo="0"
                         android:valueType="floatType"
                         android:duration="110"
