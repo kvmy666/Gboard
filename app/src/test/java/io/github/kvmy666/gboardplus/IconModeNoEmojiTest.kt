@@ -1,7 +1,9 @@
 package io.github.kvmy666.gboardplus
 
 import android.content.Context
+import android.graphics.drawable.Animatable
 import android.inputmethodservice.InputMethodService
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.PopupWindow
@@ -121,6 +123,51 @@ class IconModeNoEmojiTest {
     private fun textViews(v: View, into: MutableList<View>) {
         if (v is TextView) into.add(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) textViews(v.getChildAt(i), into)
+    }
+
+    private fun glyphIcons(v: View, into: MutableList<GlyphIconView>) {
+        if (v is GlyphIconView) into.add(v)
+        if (v is ViewGroup) for (i in 0 until v.childCount) glyphIcons(v.getChildAt(i), into)
+    }
+
+    /**
+     * Every toolbar icon button must carry a one-shot AVD that is really [Animatable], and
+     * a real touch-down must not throw. A bad AVD property makes `start()` (or the load)
+     * blow up here instead of on the user's keyboard.
+     */
+    @Test
+    fun toolbarIconButtonsHaveAnimatableOneShotAndSurviveTouchDown() {
+        // Every button flag on (cursor too) so all nine toolbar glyphs are present.
+        setField("cachedBtnClipboard", true)
+        setField("cachedBtnPaste", true)
+        setField("cachedBtnSelectAll", true)
+        setField("cachedBtnCursor", true)
+        setField("cachedBtnShortcut", true)
+        setField("cachedBtnTrackpad", true)
+        setField("cachedBtnSelectMode", true)
+        setField("cachedUndoButton", true)
+
+        val anchor = TextView(ctx).apply { text = "anchor" }
+        val toolbar = invoke("buildToolbar", ctx, ims, anchor) as View
+
+        val icons = ArrayList<GlyphIconView>()
+        glyphIcons(toolbar, icons)
+        assertEquals("toolbar glyph count must match GlyphTable.toolbar", 9, icons.size)
+
+        for (btn in icons) {
+            val oneShot = btn.oneShot
+            assertNotNull("GlyphIconView has a null oneShot", oneShot)
+            assertTrue(
+                "oneShot ${oneShot!!.javaClass.name} is not an Animatable",
+                oneShot is Animatable
+            )
+            val ev = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 1f, 1f, 0)
+            try {
+                btn.dispatchTouchEvent(ev)
+            } finally {
+                ev.recycle()
+            }
+        }
     }
 
     /** The owner asked for icons with no written labels underneath them. */

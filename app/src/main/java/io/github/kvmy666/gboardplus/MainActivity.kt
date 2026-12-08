@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -106,7 +107,7 @@ private class PrefState(private val ctx: android.content.Context) {
 }
 
 @Composable
-private fun SettingsScreen() {
+internal fun SettingsScreen() {
     val ctx = LocalContext.current
     val st = remember { PrefState(ctx).load() }
     var loaded by remember { mutableStateOf<Boolean?>(null) }
@@ -137,6 +138,7 @@ private fun SettingsScreen() {
 
     CompositionLocalProvider(LocalUseIcons provides st.bool("toolbar_use_icons", false)) {
     LazyColumn(
+        modifier = Modifier.testTag("settings_list"),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -200,7 +202,7 @@ private fun SettingsScreen() {
 
         item { SectionTitle(stringResource(R.string.section_toolbar)) }
         item { Toggle(R.drawable.ic_toolbar, stringResource(R.string.toolbar_title), stringResource(R.string.toolbar_desc), st.bool("keyboard_enhancer_enabled", true)) { st.setBool("keyboard_enhancer_enabled", it) } }
-        item { Toggle(R.drawable.ic_icons, stringResource(R.string.icons_title), stringResource(R.string.icons_desc), st.bool("toolbar_use_icons", false)) { st.setBool("toolbar_use_icons", it); showRestart = true } }
+        item { Toggle(R.drawable.ic_icons, stringResource(R.string.icons_title), stringResource(R.string.icons_desc), st.bool("toolbar_use_icons", false), testTag = "toggle_icons") { st.setBool("toolbar_use_icons", it); showRestart = true } }
         item { Stepper(R.drawable.ic_height, stringResource(R.string.height_title), st.f("toolbar_height_multiplier", 1.0f)) { st.setStr("toolbar_height_multiplier", it.toString()) } }
         item { Stepper(R.drawable.ic_button_size, stringResource(R.string.button_size_title), st.f("toolbar_button_multiplier", 1.0f)) { st.setStr("toolbar_button_multiplier", it.toString()) } }
 
@@ -336,7 +338,7 @@ private fun Lead(@DrawableRes icon: Int, pulse: Boolean = false) {
 }
 
 @Composable
-private fun Toggle(@DrawableRes icon: Int, title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(@DrawableRes icon: Int, title: String, desc: String, checked: Boolean, testTag: String? = null, onChange: (Boolean) -> Unit) {
     var pulse by remember { mutableStateOf(false) }
     var lastChecked by remember { mutableStateOf(checked) }
     LaunchedEffect(checked) {
@@ -349,7 +351,7 @@ private fun Toggle(@DrawableRes icon: Int, title: String, desc: String, checked:
                 Text(title, style = MaterialTheme.typography.bodyMedium)
                 Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = onChange)
+            Switch(checked = checked, onCheckedChange = onChange, modifier = if (testTag == null) Modifier else Modifier.testTag(testTag))
         }
     }
 }

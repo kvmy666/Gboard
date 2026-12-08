@@ -158,9 +158,45 @@ class AnimatedVectorRulesTest {
     /** The value a vector group/path has when no animation is running. */
     private fun staticValue(property: String): Float? = when (property) {
         "scaleX", "scaleY" -> 1f
-        "translationX", "translationY", "rotation", "rotationX", "rotationY", "pivotX", "pivotY" -> 0f
+        "translationX", "translationY", "translateX", "translateY",
+        "rotation", "rotationX", "rotationY", "pivotX", "pivotY" -> 0f
         "alpha" -> 1f
         else -> null
+    }
+
+    /**
+     * Compose's AnimatedImageVector (Animator.Configure) accepts only VectorDrawable property
+     * names. The View names `translationX`/`translationY` parse on the platform drawable but
+     * crash `animatedVectorResource` with "Unknown propertyName", so the settings screen dies
+     * the moment icon mode turns on. Lock every animator property to the accepted set.
+     */
+    @Test
+    fun everyAnimatorPropertyIsAcceptedByComposeAnimatedImageVector() {
+        val allowed = setOf(
+            "rotation", "pivotX", "pivotY", "scaleX", "scaleY",
+            "translateX", "translateY", "fillAlpha", "strokeWidth", "strokeAlpha",
+            "trimPathStart", "trimPathEnd", "trimPathOffset",
+            "fillColor", "strokeColor", "pathData"
+        )
+        val files = avdFiles()
+        assertTrue("no avd_*.xml files under ${resDir().absolutePath}", files.isNotEmpty())
+        for (f in files) {
+            val root = parse(f)
+            var animators = 0
+            val all = root.getElementsByTagName("*")
+            for (i in 0 until all.length) {
+                val e = all.item(i) as? Element ?: continue
+                if (e.tagName == "objectAnimator" || e.tagName == "animator") animators++
+                val prop = androidAttr(e, "propertyName")
+                if (prop.isNotEmpty()) {
+                    assertTrue(
+                        "${f.name} uses propertyName '$prop' which Compose AnimatedImageVector does not accept",
+                        prop in allowed
+                    )
+                }
+            }
+            assertTrue("${f.name} has no animators", animators > 0)
+        }
     }
 
     private fun assertFloatEq(message: String, expected: Float, actual: Float) {

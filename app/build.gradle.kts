@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     alias(libs.plugins.android.application)
@@ -94,6 +95,13 @@ android {
     }
 }
 
+// The host's real `su` prompts for a password, which blocks the unit-test JVM forever
+// inside GbpPrefs.isRootAvailable()/publish(). A fake `su` on PATH fails fast, matching a
+// device without root; the settings tests never need root.
+tasks.withType<Test>().configureEach {
+    environment("PATH", "${projectDir}/src/test/fakebin:${System.getenv("PATH")}")
+}
+
 dependencies {
     compileOnly(libs.xposed.api)
     implementation(libs.material)
@@ -109,4 +117,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

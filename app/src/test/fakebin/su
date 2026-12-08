@@ -1,0 +1,4 @@
+#!/bin/sh
+# Test shim: fail fast instead of prompting for a password. GbpPrefs treats a
+# non-zero `su` as "no root", which is exactly what the settings tests need.
+exit 1
