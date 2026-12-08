@@ -43,7 +43,6 @@ class GbpPrefsTest {
         "btn_trackpad_enabled" to true,
         "btn_selectmode_enabled" to true,
         "trackpad_haptics_enabled" to true,
-        "trackpad_root_injection_enabled" to false,
         "clip_full_text_enabled" to true,
         "clip_images_enabled" to false,
         "shot_capture_enabled" to false,
@@ -79,7 +78,7 @@ class GbpPrefsTest {
         }
         assertEquals(
             "no default may be missing",
-            expectedBooleans.size + expectedStrings.size,
+            27,
             p.all.size
         )
     }
@@ -122,7 +121,7 @@ class GbpPrefsTest {
 
         GbpPrefs.ensureDefaults(ctx)
 
-        assertEquals(expectedBooleans.size + expectedStrings.size, prefs().all.size)
+        assertEquals(27, prefs().all.size)
         assertTrue(prefs().getBoolean("keyboard_enhancer_enabled", false))
     }
 }

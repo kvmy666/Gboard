@@ -69,7 +69,6 @@ object GbpPrefs {
             .putBoolean("btn_selectmode_enabled", true)
             .putBoolean("trackpad_haptics_enabled", true)
             .putString("trackpad_sensitivity", "1.0")
-            .putBoolean("trackpad_root_injection_enabled", false)
             .putBoolean("clip_full_text_enabled", true)
             .putBoolean("clip_images_enabled", false)
             .putString("clip_img_max_entries", "50")
