@@ -117,4 +117,20 @@ class IconModeNoEmojiTest {
         val views = surfaces()
         assertTrue("positive control: emoji mode found no emoji at all", emojiCount(views) >= 1)
     }
+
+    private fun textViews(v: View, into: MutableList<View>) {
+        if (v is TextView) into.add(v)
+        if (v is ViewGroup) for (i in 0 until v.childCount) textViews(v.getChildAt(i), into)
+    }
+
+    /** The owner asked for icons with no written labels underneath them. */
+    @Test
+    fun iconModeToolbarHasNoTextLabels() {
+        val anchor = TextView(ctx).apply { text = "anchor" }
+        val toolbar = invoke("buildToolbar", ctx, ims, anchor) as View
+        val found = ArrayList<View>()
+        textViews(toolbar, found)
+        val labels = found.map { (it as TextView).text?.toString() }
+        assertTrue("toolbar renders text labels in icon mode: $labels", found.isEmpty())
+    }
 }
