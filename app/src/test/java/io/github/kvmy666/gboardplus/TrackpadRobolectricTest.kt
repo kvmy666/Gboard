@@ -66,7 +66,6 @@ class TrackpadRobolectricTest {
                 startOffset = 0,
                 selectionStart = edit.selectionStart,
                 selectionEnd = edit.selectionEnd,
-                partial = false,
             )
         }
 

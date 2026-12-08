@@ -524,7 +524,8 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     startOffset = ext.startOffset,
                     selectionStart = ext.selectionStart,
                     selectionEnd = ext.selectionEnd,
-                    partial = ext.startOffset > 0,
+                    partialStartOffset = ext.partialStartOffset,
+                    partialEndOffset = ext.partialEndOffset,
                 )
             } catch (_: Throwable) { null }
         }

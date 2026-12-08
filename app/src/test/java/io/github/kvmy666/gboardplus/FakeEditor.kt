@@ -86,14 +86,16 @@ class FakeEditor(
         val ws = windowStart.coerceIn(0, fullText.length)
         val we = windowEnd.coerceIn(ws, fullText.length)
         val text = fullText.substring(ws, we)
+        // Platform partial offsets: non-negative when that end of the document is cut.
+        val partialStart = if (ws > 0) 0 else -1
+        val partialEnd = if (we < fullText.length) we - ws else -1
         return EditorPort.ExtractedRaw(
             text = if (textNull) null else text,
             startOffset = ws,
             selectionStart = selectionEnd - ws,
             selectionEnd = selectionEnd - ws,
-            // Deliberately mimic the shipped adapter: partial ONLY from startOffset, so an
-            // end-truncated window at start 0 looks "full" until the fix.
-            partial = ws > 0,
+            partialStartOffset = partialStart,
+            partialEndOffset = partialEnd,
         )
     }
 

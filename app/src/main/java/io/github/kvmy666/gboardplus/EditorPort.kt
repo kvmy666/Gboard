@@ -54,8 +54,18 @@ interface EditorPort {
         val startOffset: Int,
         val selectionStart: Int,
         val selectionEnd: Int,
-        val partial: Boolean,
-    )
+        val partialStartOffset: Int = -1,
+        val partialEndOffset: Int = -1,
+    ) {
+        /**
+         * The window provably spans the whole document only when it starts at 0 AND the
+         * platform marked neither end partial. ExtractedText.partialStartOffset /
+         * partialEndOffset are set for an end-truncated "text too long" result even when
+         * startOffset is 0, so startOffset alone is not enough.
+         */
+        val wholeDocument: Boolean
+            get() = startOffset == 0 && partialStartOffset < 0 && partialEndOffset < 0
+    }
 
     /** Raw SurroundingText fields. Selections are relative to [text]; [offset] is absolute. */
     data class SurroundingRaw(

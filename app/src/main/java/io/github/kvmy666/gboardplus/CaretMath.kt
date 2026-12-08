@@ -52,9 +52,10 @@ object CaretMath {
             val selEnd = if (ext.selectionEnd >= 0) start + ext.selectionEnd else -1
             val text = ext.text
             if (text != null) {
-                // Only a window that starts at 0 and is not marked partial can tell us the
-                // document length. Anything else is a window: length unknown.
-                val full = !ext.partial && start == 0
+                // The document length is known only when the window provably spans the
+                // whole document: start 0 AND both platform partial offsets unset. An
+                // end-truncated window at start 0 ("text too long") is NOT full.
+                val full = ext.wholeDocument
                 return EditorSnapshot(
                     text = text,
                     windowStart = start,
@@ -102,7 +103,9 @@ object CaretMath {
         if (delta == 0) return fromAbs
         val text = snap.text
         if (text == null) {
-            return (fromAbs + delta).coerceAtLeast(0)
+            // No text to step over: never invent a raw offset. High 4: unreadable means
+            // edge probe or nothing, so report "no move" to the caller.
+            return fromAbs
         }
         val wStart = snap.windowStart
         val local = fromAbs - wStart
