@@ -38,7 +38,7 @@
 
         <meta-data
             android:name="xposeddescription"
-            android:value="Gboard+ — a Gboard toolbar with clipboard vault (text + images), shortcuts, cursor tools, trackpad and select mode. Extracted from Auto Expand; coexists with it safely." />
+            android:value="Gboard+ adds a toolbar under Gboard with clipboard history, text and images, shortcuts, cursor tools, a trackpad and select mode. It comes from Auto Expand and works beside it." />
 
         <meta-data
             android:name="xposedminversion"

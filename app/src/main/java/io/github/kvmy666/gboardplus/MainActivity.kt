@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -114,16 +115,16 @@ private fun SettingsScreen() {
     if (showRestart) {
         AlertDialog(
             onDismissRequest = { showRestart = false },
-            title = { Text("Restart Gboard to apply") },
-            text = { Text("The toolbar is already built. Force-stop Gboard, then reopen the keyboard.") },
+            title = { Text(stringResource(R.string.restart_title)) },
+            text = { Text(stringResource(R.string.restart_desc)) },
             confirmButton = {
                 TextButton(onClick = {
                     showRestart = false
                     if (root) { busy = true; Thread { GbpPrefs.forceStopGboardRoot(ctx); Thread.sleep(1000); busy = false }.start() }
-                }) { Text(if (root) "Force stop Gboard" else "OK") }
+                }) { Text(stringResource(if (root) R.string.gbp_force_stop else R.string.common_ok)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRestart = false; GbpPrefs.openAppInfo(ctx, GbpPrefs.GBOARD_PKG) }) { Text("App info") }
+                TextButton(onClick = { showRestart = false; GbpPrefs.openAppInfo(ctx, GbpPrefs.GBOARD_PKG) }) { Text(stringResource(R.string.common_app_info)) }
             }
         )
     }
@@ -134,33 +135,35 @@ private fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Text("Gboard+", style = MaterialTheme.typography.titleLarge, color = Accent, fontWeight = FontWeight.Bold)
-            Text("Clipboard vault, shortcuts and cursor tools inside Gboard.",
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = Accent, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.settings_subtitle),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         item {
             InfoCard(tint = if (loaded == true) Accent.copy(alpha = 0.12f) else Color(0x22FF9800)) {
                 Text(
-                    when (loaded) {
-                        true -> "Gboard+ is loaded in Gboard"
-                        false -> "Gboard+ is not loaded in Gboard yet"
-                        null -> "Checking Gboard…"
-                    },
+                    stringResource(
+                        when (loaded) {
+                            true -> R.string.gbp_loaded_title
+                            false -> R.string.gbp_not_loaded_title
+                            null -> R.string.gbp_checking
+                        }
+                    ),
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold
                 )
                 if (loaded == false) {
-                    Text("Gboard must restart to load the hook.", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.gbp_not_loaded_desc), style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (root) {
-                            CompactButton(if (busy) "Working…" else "Force stop Gboard", !busy) {
+                            CompactButton(stringResource(if (busy) R.string.common_working else R.string.gbp_force_stop), !busy) {
                                 busy = true
                                 Thread { GbpPrefs.forceStopGboardRoot(ctx); Thread.sleep(1200); busy = false; probe() }.start()
                             }
                         } else {
-                            CompactOutline("Open Gboard app info") { GbpPrefs.openAppInfo(ctx, GbpPrefs.GBOARD_PKG) }
+                            CompactOutline(stringResource(R.string.gbp_open_app_info)) { GbpPrefs.openAppInfo(ctx, GbpPrefs.GBOARD_PKG) }
                         }
-                        CompactText("Re-check") { probe() }
+                        CompactText(stringResource(R.string.gbp_recheck)) { probe() }
                     }
                 }
             }
@@ -169,13 +172,13 @@ private fun SettingsScreen() {
         if (aeActive) {
             item {
                 InfoCard(tint = Color(0x22FF9800)) {
-                    Text("Auto Expand's Gboard tweak is active",
+                    Text(stringResource(R.string.ae_detected_title),
                         style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Turn AE's keyboard toolbar off so Gboard+ can take over.",
+                    Text(stringResource(R.string.ae_detected_desc),
                         style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (root) {
-                            CompactButton(if (busy) "Working…" else "Disable it for me", !busy) {
+                            CompactButton(stringResource(if (busy) R.string.common_working else R.string.ae_disable), !busy) {
                                 busy = true
                                 Thread {
                                     GbpPrefs.disableAeKeyboardTweakRoot(ctx); Thread.sleep(400)
@@ -183,69 +186,68 @@ private fun SettingsScreen() {
                                 }.start()
                             }
                         }
-                        CompactOutline("Open Auto Expand") { GbpPrefs.openAppInfo(ctx, GbpPrefs.AE_PKG) }
+                        CompactOutline(stringResource(R.string.ae_open_settings)) { GbpPrefs.openAppInfo(ctx, GbpPrefs.AE_PKG) }
                     }
                 }
             }
         }
 
-        item { SectionTitle("Toolbar") }
-        item { Toggle(R.drawable.ic_toolbar, "Keyboard toolbar", "Inject the button row below Gboard", st.bool("keyboard_enhancer_enabled", true)) { st.setBool("keyboard_enhancer_enabled", it) } }
-        item { Toggle(R.drawable.ic_icons, "Icons or emojis", "Toolbar glyph style — needs a Gboard restart to apply", st.bool("toolbar_use_icons", false)) { st.setBool("toolbar_use_icons", it); showRestart = true } }
-        item { Stepper(R.drawable.ic_height, "Toolbar height", st.f("toolbar_height_multiplier", 1.0f)) { st.setStr("toolbar_height_multiplier", it.toString()) } }
-        item { Stepper(R.drawable.ic_button_size, "Button size", st.f("toolbar_button_multiplier", 1.0f)) { st.setStr("toolbar_button_multiplier", it.toString()) } }
+        item { SectionTitle(stringResource(R.string.section_toolbar)) }
+        item { Toggle(R.drawable.ic_toolbar, stringResource(R.string.toolbar_title), stringResource(R.string.toolbar_desc), st.bool("keyboard_enhancer_enabled", true)) { st.setBool("keyboard_enhancer_enabled", it) } }
+        item { Toggle(R.drawable.ic_icons, stringResource(R.string.icons_title), stringResource(R.string.icons_desc), st.bool("toolbar_use_icons", false)) { st.setBool("toolbar_use_icons", it); showRestart = true } }
+        item { Stepper(R.drawable.ic_height, stringResource(R.string.height_title), st.f("toolbar_height_multiplier", 1.0f)) { st.setStr("toolbar_height_multiplier", it.toString()) } }
+        item { Stepper(R.drawable.ic_button_size, stringResource(R.string.button_size_title), st.f("toolbar_button_multiplier", 1.0f)) { st.setStr("toolbar_button_multiplier", it.toString()) } }
 
-        item { SectionTitle("Buttons") }
-        item { Toggle(R.drawable.ic_clipboard, "Clipboard", "Clipboard history popup", st.bool("btn_clipboard_enabled", true)) { st.setBool("btn_clipboard_enabled", it) } }
-        item { Toggle(R.drawable.ic_paste, "Paste", "Paste the last clipboard item", st.bool("btn_paste_enabled", true)) { st.setBool("btn_paste_enabled", it) } }
-        item { Toggle(R.drawable.ic_select_all, "Select all", "Tap = word · long-press = all", st.bool("btn_selectall_enabled", true)) { st.setBool("btn_selectall_enabled", it) } }
-        item { Toggle(R.drawable.ic_cursor, "Cursor navigation", "Jump caret to start / end", st.bool("btn_cursor_enabled", false)) { st.setBool("btn_cursor_enabled", it) } }
-        item { Toggle(R.drawable.ic_trackpad, "Trackpad stick", "Drag to move the caret", st.bool("btn_trackpad_enabled", true)) { st.setBool("btn_trackpad_enabled", it) } }
+        item { SectionTitle(stringResource(R.string.section_buttons)) }
+        item { Toggle(R.drawable.ic_clipboard, stringResource(R.string.clipboard_title), stringResource(R.string.clipboard_desc), st.bool("btn_clipboard_enabled", true)) { st.setBool("btn_clipboard_enabled", it) } }
+        item { Toggle(R.drawable.ic_paste, stringResource(R.string.paste_title), stringResource(R.string.paste_desc), st.bool("btn_paste_enabled", true)) { st.setBool("btn_paste_enabled", it) } }
+        item { Toggle(R.drawable.ic_select_all, stringResource(R.string.select_all_title), stringResource(R.string.select_all_desc), st.bool("btn_selectall_enabled", true)) { st.setBool("btn_selectall_enabled", it) } }
+        item { Toggle(R.drawable.ic_cursor, stringResource(R.string.cursor_title), stringResource(R.string.cursor_desc), st.bool("btn_cursor_enabled", false)) { st.setBool("btn_cursor_enabled", it) } }
+        item { Toggle(R.drawable.ic_trackpad, stringResource(R.string.trackpad_title), stringResource(R.string.trackpad_desc), st.bool("btn_trackpad_enabled", true)) { st.setBool("btn_trackpad_enabled", it) } }
         if (st.bool("btn_trackpad_enabled", true)) {
-            item { Toggle(R.drawable.ic_vibration, "Stick haptics", "Grab pop + steering ticks", st.bool("trackpad_haptics_enabled", true)) { st.setBool("trackpad_haptics_enabled", it) } }
-            item { Stepper(R.drawable.ic_sensitivity, "Trackpad sensitivity", st.f("trackpad_sensitivity", 1.0f)) { st.setStr("trackpad_sensitivity", it.toString()) } }
-            item { Toggle(R.drawable.ic_select_mode, "Select mode", "Stick selects text instead of moving", st.bool("btn_selectmode_enabled", true)) { st.setBool("btn_selectmode_enabled", it) } }
+            item { Toggle(R.drawable.ic_vibration, stringResource(R.string.stick_vibration_title), stringResource(R.string.stick_vibration_desc), st.bool("trackpad_haptics_enabled", true)) { st.setBool("trackpad_haptics_enabled", it) } }
+            item { Stepper(R.drawable.ic_sensitivity, stringResource(R.string.trackpad_sensitivity_title), st.f("trackpad_sensitivity", 1.0f)) { st.setStr("trackpad_sensitivity", it.toString()) } }
+            item { Toggle(R.drawable.ic_select_mode, stringResource(R.string.select_mode_title), stringResource(R.string.select_mode_desc), st.bool("btn_selectmode_enabled", true)) { st.setBool("btn_selectmode_enabled", it) } }
         }
-        item { Toggle(R.drawable.ic_shortcut, "Text shortcut", "Tap / long-press inserts text", st.bool("btn_shortcut_enabled", true)) { st.setBool("btn_shortcut_enabled", it) } }
+        item { Toggle(R.drawable.ic_shortcut, stringResource(R.string.shortcut_title), stringResource(R.string.shortcut_desc), st.bool("btn_shortcut_enabled", true)) { st.setBool("btn_shortcut_enabled", it) } }
         if (st.bool("btn_shortcut_enabled", true)) {
-            item { TextField("Shortcut 1 — tap", st.str("shortcut_text_1", "")) { st.setStr("shortcut_text_1", it) } }
-            item { TextField("Shortcut 2 — long press", st.str("shortcut_text_2", "")) { st.setStr("shortcut_text_2", it) } }
+            item { TextField(stringResource(R.string.shortcut1_title), st.str("shortcut_text_1", "")) { st.setStr("shortcut_text_1", it) } }
+            item { TextField(stringResource(R.string.shortcut2_title), st.str("shortcut_text_2", "")) { st.setStr("shortcut_text_2", it) } }
         }
 
-        item { SectionTitle("Clipboard vault") }
+        item { SectionTitle(stringResource(R.string.section_clipboard)) }
         if (st.bool("btn_clipboard_enabled", true)) {
-            item { NumberField("Max entries", st.str("clipboard_max_entries", "500")) { st.setStr("clipboard_max_entries", it) } }
+            item { NumberField(stringResource(R.string.clipboard_max_title), st.str("clipboard_max_entries", "500")) { st.setStr("clipboard_max_entries", it) } }
         }
-        item { Toggle(R.drawable.ic_full_text, "Show full text", "Off shows only the first line", st.bool("clip_full_text_enabled", true)) { st.setBool("clip_full_text_enabled", it) } }
+        item { Toggle(R.drawable.ic_full_text, stringResource(R.string.full_text_title), stringResource(R.string.full_text_desc), st.bool("clip_full_text_enabled", true)) { st.setBool("clip_full_text_enabled", it) } }
 
-        item { SectionTitle("Images") }
-        item { Toggle(R.drawable.ic_images, "Save copied images", "Keep copied images in the vault", st.bool("clip_images_enabled", false)) { st.setBool("clip_images_enabled", it) } }
+        item { SectionTitle(stringResource(R.string.section_images)) }
+        item { Toggle(R.drawable.ic_images, stringResource(R.string.images_title), stringResource(R.string.images_desc), st.bool("clip_images_enabled", false)) { st.setBool("clip_images_enabled", it) } }
         if (st.bool("clip_images_enabled", false)) {
-            item { Choice("Max images kept", listOf("20", "50", "100"), st.str("clip_img_max_entries", "50")) { st.setStr("clip_img_max_entries", it) } }
-            item { Choice("Max image storage (MB)", listOf("25", "50", "100", "200"), st.str("clip_img_max_mb", "100")) { st.setStr("clip_img_max_mb", it) } }
+            item { Choice(stringResource(R.string.images_max_title), listOf("20", "50", "100"), st.str("clip_img_max_entries", "50")) { st.setStr("clip_img_max_entries", it) } }
+            item { Choice(stringResource(R.string.images_max_mb_title), listOf("25", "50", "100", "200"), st.str("clip_img_max_mb", "100")) { st.setStr("clip_img_max_mb", it) } }
         }
-        item { Toggle(R.drawable.ic_screenshots, "Auto-save screenshots", "Add system screenshots to the vault", st.bool("shot_capture_enabled", false)) { st.setBool("shot_capture_enabled", it) } }
+        item { Toggle(R.drawable.ic_screenshots, stringResource(R.string.screenshots_title), stringResource(R.string.screenshots_desc), st.bool("shot_capture_enabled", false)) { st.setBool("shot_capture_enabled", it) } }
         if (st.bool("shot_capture_enabled", false)) {
-            item { Toggle(R.drawable.ic_copy, "Also copy screenshot", "Replaces the current clip with the shot", st.bool("shot_to_clipboard_enabled", false)) { st.setBool("shot_to_clipboard_enabled", it) } }
+            item { Toggle(R.drawable.ic_copy, stringResource(R.string.screenshot_copy_title), stringResource(R.string.screenshot_copy_desc), st.bool("shot_to_clipboard_enabled", false)) { st.setBool("shot_to_clipboard_enabled", it) } }
         }
 
-        item { SectionTitle("Haptics") }
-        item { IntSlider(R.drawable.ic_vibration, "Vibration strength", st.i("vibration_strength", 100), 0..100, 19) { st.setStr("vibration_strength", it.toString()) } }
+        item { SectionTitle(stringResource(R.string.section_vibration)) }
+        item { IntSlider(R.drawable.ic_vibration, stringResource(R.string.vibration_title), st.i("vibration_strength", 100), 0..100, 19) { st.setStr("vibration_strength", it.toString()) } }
 
-        item { SectionTitle("Undo") }
-        item { Toggle(R.drawable.ic_undo, "Undo", "Restore deleted text", st.bool("undo_enabled", true)) { st.setBool("undo_enabled", it) } }
+        item { SectionTitle(stringResource(R.string.section_undo)) }
+        item { Toggle(R.drawable.ic_undo, stringResource(R.string.undo_title), stringResource(R.string.undo_desc), st.bool("undo_enabled", true)) { st.setBool("undo_enabled", it) } }
         if (st.bool("undo_enabled", true)) {
-            item { Toggle(R.drawable.ic_undo, "Undo button", "Show a toolbar button that restores text", st.bool("undo_button_enabled", false)) { st.setBool("undo_button_enabled", it) } }
-            item { Toggle(R.drawable.ic_shake, "Shake to undo", "Shake the phone to restore text", st.bool("shake_undo_enabled", true)) { st.setBool("shake_undo_enabled", it) } }
+            item { Toggle(R.drawable.ic_undo, stringResource(R.string.undo_button_title), stringResource(R.string.undo_button_desc), st.bool("undo_button_enabled", true)) { st.setBool("undo_button_enabled", it) } }
+            item { Toggle(R.drawable.ic_shake, stringResource(R.string.shake_undo_title), stringResource(R.string.shake_undo_desc), st.bool("shake_undo_enabled", true)) { st.setBool("shake_undo_enabled", it) } }
             if (st.bool("shake_undo_enabled", true)) {
-                item { FloatSlider(R.drawable.ic_speed, "Shake sensitivity", st.f("shake_sensitivity", 1.0f), 0.1f..2.0f, 18) { st.setStr("shake_sensitivity", it.toString()) } }
+                item { FloatSlider(R.drawable.ic_speed, stringResource(R.string.shake_sensitivity_title), st.f("shake_sensitivity", 1.0f), 0.1f..2.0f, 18) { st.setStr("shake_sensitivity", it.toString()) } }
             }
         }
 
         item {
             Text(
-                if (root) "Root available — full features enabled."
-                else "No root — root-only actions fall back to manual steps.",
+                stringResource(if (root) R.string.footer_root else R.string.footer_no_root),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
@@ -327,11 +329,11 @@ private fun Stepper(@DrawableRes icon: Int, title: String, multiplier: Float, on
             Lead(icon)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium)
-                Text("${"%.2f".format(v)}×", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.stepper_value, "%.2f".format(v)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedButton(onClick = { v = (v / 1.12f).coerceAtLeast(0.35f); onChange(v) }) { Text("–") }
+            OutlinedButton(onClick = { v = (v / 1.12f).coerceAtLeast(0.35f); onChange(v) }) { Text(stringResource(R.string.stepper_decrease)) }
             Text("  ")
-            OutlinedButton(onClick = { v = (v * 1.12f).coerceAtMost(3.0f); onChange(v) }) { Text("+") }
+            OutlinedButton(onClick = { v = (v * 1.12f).coerceAtMost(3.0f); onChange(v) }) { Text(stringResource(R.string.stepper_increase)) }
         }
     }
 }
@@ -342,7 +344,7 @@ private fun IntSlider(@DrawableRes icon: Int, title: String, value: Int, range: 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Lead(icon); Text("$title: ${v.toInt()}", style = MaterialTheme.typography.bodyMedium)
+                Lead(icon); Text(stringResource(R.string.slider_value_int, title, v.toInt()), style = MaterialTheme.typography.bodyMedium)
             }
             Slider(value = v, onValueChange = { v = it }, valueRange = range.first.toFloat()..range.last.toFloat(),
                 steps = steps, onValueChangeFinished = { onChange(v.toInt()) })
@@ -356,7 +358,7 @@ private fun FloatSlider(@DrawableRes icon: Int, title: String, value: Float, ran
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Lead(icon); Text("$title: ${"%.1f".format(v)}×", style = MaterialTheme.typography.bodyMedium)
+                Lead(icon); Text(stringResource(R.string.slider_value_float, title, "%.1f".format(v)), style = MaterialTheme.typography.bodyMedium)
             }
             Slider(value = v, onValueChange = { v = it }, valueRange = range, steps = steps,
                 onValueChangeFinished = { onChange((Math.round(v * 10f) / 10f)) })
