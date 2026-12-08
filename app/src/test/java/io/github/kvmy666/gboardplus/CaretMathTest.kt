@@ -115,33 +115,4 @@ class CaretMathTest {
         assertFalse(CaretMath.paragraphIsRtl(s, 2))
         assertTrue(CaretMath.paragraphIsRtl(s, text.length - 1))
     }
-
-    // ── word boundaries ─────────────────────────────────────────────────
-
-    @Test
-    fun lastWordTreatsNewlineAsWhitespace() {
-        val text = "a b\ncd"
-        assertEquals(4 until 6, CaretMath.lastWordRange(text, text.length))
-    }
-
-    @Test
-    fun lastWordSkipsTrailingSpaces() {
-        val text = "hello world   "
-        assertEquals(6 until 11, CaretMath.lastWordRange(text, text.length))
-    }
-
-    @Test
-    fun lastWordAtStartReturnsNull() {
-        assertNull(CaretMath.lastWordRange("   ", 3))
-        assertNull(CaretMath.lastWordRange("hello", 0))
-    }
-
-    @Test
-    fun wordMovementSkipsWhitespaceThenWord() {
-        val text = "one two\nthree"
-        assertEquals(3, CaretMath.nextWordEnd(text, 0))
-        assertEquals(7, CaretMath.nextWordEnd(text, 3))
-        assertEquals(8, CaretMath.previousWordStart(text, text.length))
-        assertEquals(8, CaretMath.previousWordStart(text, 10))
-    }
 }

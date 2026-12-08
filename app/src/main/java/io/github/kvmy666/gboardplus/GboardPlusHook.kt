@@ -1388,49 +1388,34 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     // Cursor word movement helper
     // ─────────────────────────────────────────────────────
 
-    // Word movement and the start/end jumps: name ABSOLUTE offsets from one snapshot,
-    // finish composing through the adapter, and clamp to the snapshot. The old code mixed
-    // a window-relative ExtractedText offset with a cursor-relative read, so the caret
-    // landed somewhere else in a windowed editor.
     private fun moveCursorByWord(ims: InputMethodService, forward: Boolean) {
         try {
-            val port = editorPort(ims)
-            val snap = CaretMath.readSnapshot(port)
-            if (!snap.hasSelection) return
-            val active = snap.active
-            val target: Int
+            val ic = ims.currentInputConnection ?: return
             if (forward) {
-                val after = port.textAfterCursor(500) ?: return
-                val i = CaretMath.nextWordEnd(after, 0)
-                if (i == 0) return
-                target = active + i
+                // Get text after cursor to find next word boundary
+                val after = ic.getTextAfterCursor(500, 0)?.toString() ?: return
+                // Skip whitespace first, then skip non-whitespace (the word)
+                var i = 0
+                while (i < after.length && after[i].isWhitespace()) i++
+                while (i < after.length && !after[i].isWhitespace()) i++
+                if (i > 0) {
+                    val req = ExtractedTextRequest().apply { token = 0 }
+                    val cursorPos = ic.getExtractedText(req, 0)?.selectionEnd ?: return
+                    ic.setSelection(cursorPos + i, cursorPos + i)
+                }
             } else {
-                val before = port.textBeforeCursor(500) ?: return
-                val i = CaretMath.previousWordStart(before, before.length)
-                if (i == before.length) return
-                target = active - (before.length - i)
+                // Get text before cursor to find previous word boundary
+                val before = ic.getTextBeforeCursor(500, 0)?.toString() ?: return
+                var i = before.length
+                // Skip whitespace going backward, then skip non-whitespace (the word)
+                while (i > 0 && before[i - 1].isWhitespace()) i--
+                while (i > 0 && !before[i - 1].isWhitespace()) i--
+                val req = ExtractedTextRequest().apply { token = 0 }
+                val cursorPos = ic.getExtractedText(req, 0)?.selectionStart ?: return
+                val newPos = cursorPos - (before.length - i)
+                ic.setSelection(newPos, newPos)
             }
-            val hi = snap.absoluteLength ?: maxOf(active, target)
-            val clamped = target.coerceIn(0, hi)
-            if (clamped != active) port.setSelection(clamped, clamped)
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG [KB] word move failed: $t")
-        }
-    }
-
-    private fun moveCaretToEdge(ims: InputMethodService, toEnd: Boolean) {
-        try {
-            val port = editorPort(ims)
-            val snap = CaretMath.readSnapshot(port)
-            if (!snap.hasSelection) return
-            val target = if (!toEnd) 0 else (snap.absoluteLength ?: run {
-                val tail = port.textAfterCursor(1_000_000) ?: return
-                snap.active + tail.length
-            })
-            port.setSelection(target, target)
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG [KB] caret edge move failed: $t")
-        }
+        } catch (_: Throwable) {}
     }
 
     // ─────────────────────────────────────────────────────
@@ -1540,22 +1525,23 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                     showSelectionMenu(ctx, ims, toolbar)
                                     return@setOnTouchListener true
                                 }
-                                // Select the last word before the cursor. Boundaries treat
-                                // every whitespace as a break, and the range is translated to
-                                // ABSOLUTE offsets from the snapshot's active caret.
-                                val port = editorPort(ims)
-                                val snap = CaretMath.readSnapshot(port)
-                                val active = if (snap.hasSelection) snap.active else -1
-                                val before = port.textBeforeCursor(200) ?: ""
-                                val range = CaretMath.lastWordRange(before, before.length)
-                                if (active >= 0 && range != null) {
-                                    val selStart = active - (before.length - range.first)
-                                    val selEnd = active - (before.length - range.last - 1)
+                                val before = ic.getTextBeforeCursor(200, 0)?.toString() ?: ""
+                                val trimmed = before.trimEnd()
+                                val lastSpace = trimmed.lastIndexOf(' ')
+                                    .let { if (it == -1) trimmed.lastIndexOf('\n') else it }
+                                val wordStart = if (lastSpace == -1) 0 else lastSpace + 1
+                                val wordLen = trimmed.length - wordStart
+                                if (wordLen > 0) {
+                                    val req = ExtractedTextRequest().apply { token = 0 }
+                                    val extracted = ic.getExtractedText(req, 0)
+                                    val cursorPos = extracted?.selectionStart ?: before.length
+                                    val selStart = cursorPos - (before.length - wordStart)
+                                    val selEnd = cursorPos - (before.length - trimmed.length)
                                     if (selEnd > selStart) {
                                         // Select the last word, then show our own floating
                                         // Cut/Copy/Paste/Share bar (keyboard-rendered → works in
                                         // every app with no scope). See showSelectionMenu.
-                                        port.setSelection(selStart, selEnd)
+                                        ic.setSelection(selStart, selEnd)
                                         showSelectionMenu(ctx, ims, toolbar)
                                     }
                                 }
@@ -1586,8 +1572,14 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                 longFired = true
                                 curBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 try {
-                                    // finish composing + clamp to the absolute snapshot
-                                    moveCaretToEdge(ims, toEnd = forward)
+                                    val ic = ims.currentInputConnection ?: return@postDelayed
+                                    if (forward) {
+                                        val req = ExtractedTextRequest().apply { token = 0 }
+                                        val len = ic.getExtractedText(req, 0)?.text?.length ?: 0
+                                        ic.setSelection(len, len)
+                                    } else {
+                                        ic.setSelection(0, 0)
+                                    }
                                 } catch (_: Throwable) {}
                             }, longPressTimeout)
                         }

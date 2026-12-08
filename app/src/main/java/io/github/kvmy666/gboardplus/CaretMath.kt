@@ -122,15 +122,6 @@ object CaretMath {
         return abs.coerceIn(0, hi)
     }
 
-    /** Clamp an absolute target to the bounds the snapshot can prove. */
-    fun clampAbsolute(snap: EditorSnapshot, target: Int): Int {
-        if (target < 0) return 0
-        val hi = snap.absoluteLength
-            ?: snap.text?.let { snap.windowEndExclusive }
-            ?: Int.MAX_VALUE
-        return target.coerceAtMost(hi)
-    }
-
     /**
      * Base direction of the paragraph containing [caretAbs]: first strong character from
      * the paragraph start, like EditText's FIRSTSTRONG_LTR default. Computed once per
@@ -157,37 +148,6 @@ object CaretMath {
             i += Character.charCount(cp)
         }
         return false
-    }
-
-    /** End of the next word from [caretLocal]: skip whitespace, then the word. */
-    fun nextWordEnd(text: String, caretLocal: Int): Int {
-        val n = text.length
-        var i = caretLocal.coerceIn(0, n)
-        while (i < n && text[i].isWhitespace()) i++
-        while (i < n && !text[i].isWhitespace()) i++
-        return i
-    }
-
-    /** Start of the previous word from [caretLocal]: skip whitespace, then the word. */
-    fun previousWordStart(text: String, caretLocal: Int): Int {
-        var i = caretLocal.coerceIn(0, text.length)
-        while (i > 0 && text[i - 1].isWhitespace()) i--
-        while (i > 0 && !text[i - 1].isWhitespace()) i--
-        return i
-    }
-
-    /**
-     * The last word before the cursor, excluding trailing whitespace. Whitespace means
-     * every Character.isWhitespace — the old code tested only ' ' and only fell back to
-     * '\n', so "a b\ncd" selected "b\ncd" instead of "cd".
-     */
-    fun lastWordRange(text: String, caretLocal: Int): IntRange? {
-        var end = caretLocal.coerceIn(0, text.length)
-        while (end > 0 && text[end - 1].isWhitespace()) end--
-        if (end == 0) return null
-        var start = end
-        while (start > 0 && !text[start - 1].isWhitespace()) start--
-        return start until end
     }
 
     /** True when the character immediately before [caretLocal] starts a new grapheme. */
