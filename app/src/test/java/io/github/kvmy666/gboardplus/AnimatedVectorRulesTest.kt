@@ -110,4 +110,90 @@ class AnimatedVectorRulesTest {
             }
         }
     }
+
+    private data class Keyframe(
+        val property: String,
+        val start: Long,
+        val end: Long,
+        val from: Float,
+        val to: Float
+    )
+
+    /**
+     * Flattens nested <set> nodes into absolute keyframes. A sequential set advances the
+     * clock between children; a parallel set (the default) starts them together.
+     */
+    private fun collectKeyframes(el: Element, start: Long, out: MutableList<Keyframe>): Long {
+        val sequential = androidAttr(el, "ordering") == "sequentially"
+        var cursor = start
+        var end = start
+        val children = el.childNodes
+        for (i in 0 until children.length) {
+            val c = children.item(i) as? Element ?: continue
+            when (c.tagName) {
+                "objectAnimator", "animator" -> {
+                    val off = androidAttr(c, "startOffset").toLongOrNull() ?: 0L
+                    val dur = androidAttr(c, "duration").toLongOrNull() ?: 0L
+                    val begin = cursor + off
+                    out.add(
+                        Keyframe(
+                            androidAttr(c, "propertyName"), begin, begin + dur,
+                            androidAttr(c, "valueFrom").toFloatOrNull() ?: 0f,
+                            androidAttr(c, "valueTo").toFloatOrNull() ?: 0f
+                        )
+                    )
+                    end = maxOf(end, begin + dur)
+                    if (sequential) cursor = begin + dur
+                }
+                else -> {
+                    val e = collectKeyframes(c, cursor, out)
+                    end = maxOf(end, e)
+                    if (sequential) cursor = e
+                }
+            }
+        }
+        return end
+    }
+
+    /** The value a vector group/path has when no animation is running. */
+    private fun staticValue(property: String): Float? = when (property) {
+        "scaleX", "scaleY" -> 1f
+        "translationX", "translationY", "rotation", "rotationX", "rotationY", "pivotX", "pivotY" -> 0f
+        "alpha" -> 1f
+        else -> null
+    }
+
+    private fun assertFloatEq(message: String, expected: Float, actual: Float) {
+        assertEquals(message, expected.toDouble(), actual.toDouble(), 0.0001)
+    }
+
+    /**
+     * The two-phase animation must be contiguous (phase 2 starts exactly where phase 1
+     * ended) and the last frame must be the static icon again. Both regressions this
+     * guards against shipped once: pulse ended at 0.88, and slide/rotate snapped to 0.
+     */
+    @Test
+    fun everyAnimatedPropertyIsContiguousAndEndsOnTheStaticFrame() {
+        val files = avdFiles()
+        assertTrue("no avd_*.xml files", files.isNotEmpty())
+        for (f in files) {
+            val keys = ArrayList<Keyframe>()
+            collectKeyframes(parse(f), 0L, keys)
+            assertTrue("${f.name} has no animators", keys.isNotEmpty())
+            for ((property, list) in keys.groupBy { it.property }) {
+                val ordered = list.sortedBy { it.start }
+                for (i in 1 until ordered.size) {
+                    assertFloatEq(
+                        "${f.name} $property phase $i starts at ${ordered[i].from} but phase ${i - 1} ended at ${ordered[i - 1].to}",
+                        ordered[i - 1].to, ordered[i].from
+                    )
+                }
+                val expected = staticValue(property) ?: continue
+                assertFloatEq(
+                    "${f.name} $property last frame ${ordered.last().to} != static $expected",
+                    expected, ordered.last().to
+                )
+            }
+        }
+    }
 }
