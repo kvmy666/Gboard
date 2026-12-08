@@ -1,0 +1,120 @@
+package io.github.kvmy666.gboardplus
+
+import android.content.Context
+import android.inputmethodservice.InputMethodService
+import android.view.View
+import android.view.ViewGroup
+import android.widget.PopupWindow
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Builds the real toolbar, floating selection bar and clipboard-history popup in both
+ * glyph modes and counts emoji code points in every text view they contain.
+ *
+ * Icon mode must render zero emoji on any module surface; the same build in emoji mode
+ * must still find at least one (the positive control that proves the detector works).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class IconModeNoEmojiTest {
+
+    private lateinit var ctx: Context
+    private lateinit var hook: GboardPlusHook
+    private lateinit var ims: InputMethodService
+
+    @Before
+    fun setUp() {
+        ctx = ApplicationProvider.getApplicationContext()
+        hook = GboardPlusHook()
+        ims = Robolectric.buildService(InputMethodService::class.java).create().get()
+        // The hook normally resolves these from the module APK; in-module Robolectric
+        // resources are the same merged resource table.
+        setField("moduleRes", ctx.resources)
+        setField("cachedUseIcons", true)
+    }
+
+    private fun setField(name: String, value: Any?) {
+        val f = GboardPlusHook::class.java.getDeclaredField(name)
+        f.isAccessible = true
+        f.set(hook, value)
+    }
+
+    private fun getField(name: String): Any? {
+        val f = GboardPlusHook::class.java.getDeclaredField(name)
+        f.isAccessible = true
+        return f.get(hook)
+    }
+
+    private fun invoke(name: String, vararg args: Any?): Any? {
+        val m = GboardPlusHook::class.java.declaredMethods.first { it.name == name && it.parameterCount == args.size }
+        m.isAccessible = true
+        return m.invoke(hook, *args)
+    }
+
+    private fun surfaces(): List<View> {
+        val anchor = TextView(ctx).apply { text = "anchor" }
+        val out = ArrayList<View>()
+        out.add(invoke("buildToolbar", ctx, ims, anchor) as View)
+
+        invoke("showSelectionMenu", ctx, ims, anchor)
+        (getField("selectionMenu") as? PopupWindow)?.contentView?.let { out.add(it) }
+
+        val db = ClipboardDatabase(ctx)
+        setField("clipboardDb", db)
+        GlyphProbe.lastVaultContent = null
+        invoke("showClipboardPopup", ctx, ims, anchor)
+        GlyphProbe.lastVaultContent?.let { out.add(it) }
+        db.close()
+        return out
+    }
+
+    private fun collectText(v: View, into: MutableList<String>) {
+        if (v is TextView) v.text?.toString()?.let { into.add(it) }
+        if (v is ViewGroup) for (i in 0 until v.childCount) collectText(v.getChildAt(i), into)
+    }
+
+    private fun isEmoji(cp: Int): Boolean =
+        cp in 0x1F000..0x1FAFF || cp in 0x1F1E6..0x1F1FF ||
+            cp in 0x2600..0x27BF || cp in 0x2B00..0x2BFF ||
+            cp in 0x2190..0x21FF || cp == 0xFE0F ||
+            cp in 0x1F3FB..0x1F3FF
+
+    private fun emojiCount(views: List<View>): Int {
+        val texts = ArrayList<String>()
+        views.forEach { collectText(it, texts) }
+        return texts.sumOf { s ->
+            s.codePoints().filter { isEmoji(it) }.count().toInt()
+        }
+    }
+
+    @Test
+    fun iconModeRendersNoEmojiOnToolbarSelectionBarOrVault() {
+        val views = surfaces()
+        assertEquals("surfaces built: ${views.size}", 3, views.size)
+        assertNotNull("vault content view was not built", GlyphProbe.lastVaultContent)
+        val count = emojiCount(views)
+        val offending = ArrayList<String>()
+        views.forEach { collectText(it, offending) }
+        assertEquals("emoji code points still rendered in icon mode: ${offending.filter { s -> s.codePoints().anyMatch { isEmoji(it) } }}",
+            0, count)
+    }
+
+    @Test
+    fun emojiModeStillRendersEmojiPositiveControl() {
+        setField("cachedUseIcons", false)
+        val views = surfaces()
+        assertTrue("positive control: emoji mode found no emoji at all", emojiCount(views) >= 1)
+    }
+}
