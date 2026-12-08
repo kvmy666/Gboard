@@ -39,4 +39,43 @@ class GbpPrefsJsonTest {
     fun malformedJsonThrows() {
         GbpPrefsJson.parse("not json")
     }
+
+    @Test(expected = org.json.JSONException::class)
+    fun emptyTextThrows() {
+        GbpPrefsJson.parse("")
+    }
+
+    @Test(expected = org.json.JSONException::class)
+    fun whitespaceOnlyThrows() {
+        GbpPrefsJson.parse("   \n\t ")
+    }
+
+    @Test(expected = org.json.JSONException::class)
+    fun topLevelArrayThrows() {
+        GbpPrefsJson.parse("""["a","b"]""")
+    }
+
+    @Test
+    fun escapedAndUnicodeValuesSurvive() {
+        val map = GbpPrefsJson.parse(
+            """{"note":"line1\nline2","arabic":"مرحبا","emoji":"😀"}"""
+        )
+        assertEquals("line1\nline2", map["note"])
+        assertEquals("مرحبا", map["arabic"])
+        assertEquals("😀", map["emoji"])
+    }
+
+    @Test
+    fun duplicateKeysKeepTheLastValue() {
+        val map = GbpPrefsJson.parse("""{"k":"first","k":"second"}""")
+        assertEquals("second", map["k"])
+    }
+
+    @Test
+    fun anEmptyValueIsNotTheSameAsAMissingKey() {
+        val map = GbpPrefsJson.parse("""{"a":"","b":"x"}""")
+        assertEquals(2, map.size)
+        assertEquals("", map["a"])
+        assertTrue(map.containsKey("a"))
+    }
 }

@@ -24,10 +24,13 @@ import android.database.sqlite.SQLiteOpenHelper
  * columns, because their `getAll` selects an explicit column list and their `insert` uses
  * `ContentValues`. The only visible downgrade artifact is that an old build shows entries
  * that are soft-deleted-but-not-yet-committed, since it has no `deleted_at` filter.
+ *
+ * `maxEntries` is retained for the hook's constructor call. Text history is unlimited by
+ * design, so the value is recorded but never enforced (no pruning).
  */
 class ClipboardDatabase(
     context: Context,
-    private var maxEntries: Int = 500
+    private val maxEntries: Int = 500
 ) : SQLiteOpenHelper(context, "clipboard.db", null, 1) {
 
     data class Entry(
@@ -392,11 +395,6 @@ class ClipboardDatabase(
         return if (hashRefCount(hash) == 0) hash else null
     }
 
-    /** Legacy signature kept for callers that ignore orphaned bytes. */
-    fun deleteAll() {
-        writableDatabase.execSQL("DELETE FROM $TABLE")
-    }
-
     // ─────────────────────────────────────────────────────
     // Soft delete + undo
     // ─────────────────────────────────────────────────────
@@ -534,11 +532,5 @@ class ClipboardDatabase(
         }
     } catch (_: Throwable) {
         null
-    }
-
-    // Retained for caller compatibility. History is now unlimited, so the limit
-    // is recorded but never enforced (no pruning).
-    fun updateMaxEntries(max: Int) {
-        maxEntries = max
     }
 }

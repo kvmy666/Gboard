@@ -288,11 +288,4 @@ class ClipboardImageStore(private val root: File) {
         }
         return GcResult(orphans, temps)
     }
-
-    /** Bytes actually occupied on disk by the `full` artifacts. */
-    fun diskBytes(): Long = try {
-        (fullDir.listFiles() ?: emptyArray()).sumOf { it.length() }
-    } catch (_: Throwable) {
-        0L
-    }
 }
