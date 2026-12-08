@@ -464,6 +464,71 @@ class ClipboardDatabaseTest {
         assertEquals("must survive a process restart", 63275L, reopened.screenshotWatermark())
     }
 
+    // ── dedupe / prune edges ────────────────────────────────────────────
+
+    @Test
+    fun `text dedupe only collapses the immediately previous text`() {
+        val d = open()
+        d.insert("a")
+        d.insert("a")
+        assertEquals(1, d.countLive(ClipboardDatabase.KIND_TEXT))
+
+        d.insert("b")
+        d.insert("a")
+        assertEquals("a repeat after another entry is a new entry", 3,
+            d.countLive(ClipboardDatabase.KIND_TEXT))
+    }
+
+    @Test
+    fun `an image dedupe guard yields to a newer text entry`() {
+        val d = open()
+        assertTrue(d.insertImage("h", "/t/h", "/f/h", 10, 10, 64L, false, timestampMs = 1_000L) > 0)
+        d.insert("something newer")
+        val second = d.insertImage("h", "/t/h", "/f/h", 10, 10, 64L, false, timestampMs = 3_000L)
+
+        assertTrue("only the *most recent* entry may suppress a re-copy", second > 0)
+        assertEquals(2, d.countLive(ClipboardDatabase.KIND_IMAGE))
+        assertEquals(2, d.hashRefCount("h"))
+    }
+
+    @Test
+    fun `newest sort pins first and breaks timestamp ties by id descending`() {
+        val d = open()
+        val old = d.insertImage("old", "/t/o", "/f/o", 1, 1, 1L, false, timestampMs = 1_000L)
+        val newer = d.insertImage("newer", "/t/n", "/f/n", 1, 1, 1L, false, timestampMs = 5_000L)
+        d.togglePin(old)
+        val tieA = d.insertImage("ta", "/t/ta", "/f/ta", 1, 1, 1L, false, timestampMs = 5_000L)
+        val tieB = d.insertImage("tb", "/t/tb", "/f/tb", 1, 1, 1L, false, timestampMs = 5_000L)
+
+        val ordered = d.getAll(ClipboardDatabase.SortMode.NEWEST).map { it.id }
+        assertEquals(listOf(old, tieB, tieA, newer), ordered)
+    }
+
+    @Test
+    fun `favorites-only includes pinned entries and excludes plain ones`() {
+        val d = open()
+        val plain = d.insertImage("plain", "/t/p", "/f/p", 1, 1, 1L, false, timestampMs = 1_000L)
+        val pinned = d.insertImage("pin", "/t/pi", "/f/pi", 1, 1, 1L, false, timestampMs = 2_000L)
+        val favorite = d.insertImage("fav", "/t/fa", "/f/fa", 1, 1, 1L, false, timestampMs = 3_000L)
+        d.togglePin(pinned)
+        d.toggleFavorite(favorite)
+
+        val ids = d.getAll(ClipboardDatabase.SortMode.NEWEST, favoritesOnly = true)
+            .map { it.id }
+            .toSet()
+        assertEquals(setOf(pinned, favorite), ids)
+        assertFalse(plain in ids)
+    }
+
+    @Test
+    fun `image eviction order is stable for equal timestamps`() {
+        val d = open()
+        val first = d.insertImage("a", "/t/a", "/f/a", 1, 1, 1L, false, timestampMs = 7_000L)
+        val second = d.insertImage("b", "/t/b", "/f/b", 1, 1, 1L, false, timestampMs = 7_000L)
+
+        assertEquals(listOf(first, second), d.imageEntriesOldestFirst().map { it.id })
+    }
+
     @Test
     fun `deleting all images removes screenshots too and leaves texts alone`() {
         // The highest-risk regression, re-checked now that images have two sources.

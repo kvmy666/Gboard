@@ -7,11 +7,6 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RectF
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -286,23 +281,13 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     // shadow snapshot — no per-path hooking, works in every app/WebView.
     @Volatile private var cachedUndoEnabled = true       // master (undo_enabled)
     @Volatile private var cachedUndoButton  = true       // toolbar button (undo_button_enabled) — ON so it sits with the other buttons
-    private data class UndoRecord(
-        var deletedText: String,
-        var anchor: Int,          // absolute index where the text was removed
-        var timestamp: Long,
-        val sessionId: Int
-    )
-    private val undoStack = ArrayDeque<UndoRecord>()      // newest = last()
-    private val UNDO_MAX_DEPTH = 20
-    private val UNDO_MAX_CHARS = 20000
-    // Deletion runs: a continuous deletion burst collapses into ONE undo record as
-    // long as deletes stay contiguous and no pause exceeds RUN_PAUSE_MS. A real cursor
-    // move, an insertion, or a field/app change ends the run (see onSelectionUpdate).
-    private val RUN_PAUSE_MS = 1000L                      // max gap inside one deletion run
+    // Deletion runs: a continuous burst collapses into ONE undo record while deletes stay
+    // contiguous and no pause exceeds UndoStack.DEFAULT_RUN_PAUSE_MS. A real cursor move,
+    // an insertion, or a field/app change ends the run (see onSelectionUpdate).
+    private val undoStack = UndoStack()                   // newest = last()
     private val ECHO_WINDOW_MS = 250L                     // ignore the no-op selection echo right after our own edit
     private val UNDO_TRACK_LIMIT = 20000                  // don't shadow giant fields
     @Volatile private var undoSessionId = 0
-    @Volatile private var undoRunId = 0                   // increments whenever a new run/record starts
     @Volatile private var runOpen = false                 // current top record can still absorb more deletes
     @Volatile private var lastEditMs = 0L                 // uptime of the last captured text edit
     @Volatile private var shadowText: String? = null      // last-known full field text
@@ -903,7 +888,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
     // Read the current full field text and diff it against the shadow snapshot.
     // Any net removal (pure delete, or a selection replaced by typing/paste) is
-    // recorded as an UndoRecord; insertions just refresh the snapshot.
+    // recorded in the undo stack; insertions just refresh the snapshot.
     private fun onSelectionUpdate(ims: InputMethodService) {
         if (!cachedUndoEnabled || suppressUndoCapture) return
         val ic = ims.currentInputConnection ?: return
@@ -959,64 +944,45 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     }
 
     // Record a deletion. A coalescable delete merges into the open run if it stays
-    // contiguous and within RUN_PAUSE_MS (one continuous erase = one undo).
+    // contiguous and within UndoStack's run pause (one continuous erase = one undo).
     // A non-coalescable delete (e.g. a selection replaced by typing) is always its own
     // record. Backspace prepends (it removes the char BEFORE the cursor), forward-delete
     // appends — so the restored text reads in natural order.
     private fun pushDeletion(removed: String, anchor: Int, coalescable: Boolean) {
-        if (removed.isEmpty()) return
-        synchronized(undoStack) {
-            val now = SystemClock.uptimeMillis()
-            val top = undoStack.lastOrNull()
-            if (coalescable && runOpen && top != null && top.sessionId == undoSessionId &&
-                now - top.timestamp <= RUN_PAUSE_MS) {
-                // Backspace: this removal sits immediately before the previous one → prepend.
-                if (anchor + removed.length == top.anchor) {
-                    top.deletedText = removed + top.deletedText
-                    top.anchor = anchor; top.timestamp = now
-                    XposedBridge.log("$TAG [KB] undo COALESCE< run=$undoRunId prepend len=${removed.length} -> '${top.deletedText.take(30)}'")
-                    return
-                }
-                // Forward-delete: this removal sits at the same anchor as the previous → append.
-                if (anchor == top.anchor) {
-                    top.deletedText = top.deletedText + removed
-                    top.timestamp = now
-                    XposedBridge.log("$TAG [KB] undo COALESCE> run=$undoRunId append len=${removed.length}")
-                    return
-                }
-                // Non-contiguous: the run is effectively over → fall through to a new record.
+        val now = SystemClock.uptimeMillis()
+        val out = undoStack.push(removed, anchor, coalescable, now, undoSessionId, runOpen) ?: return
+        runOpen = out.runOpen
+        if (out.coalesced) {
+            if (out.prepended) {
+                XposedBridge.log("$TAG [KB] undo COALESCE< run=${out.runId} prepend len=${removed.length} -> '${out.topText.take(30)}'")
+            } else {
+                XposedBridge.log("$TAG [KB] undo COALESCE> run=${out.runId} append len=${removed.length}")
             }
-            undoRunId++
-            undoStack.addLast(UndoRecord(removed, anchor, now, undoSessionId))
-            while (undoStack.size > UNDO_MAX_DEPTH) undoStack.removeFirst()
-            var total = undoStack.sumOf { it.deletedText.length }
-            while (total > UNDO_MAX_CHARS && undoStack.size > 1) {
-                total -= undoStack.removeFirst().deletedText.length
-            }
-            runOpen = coalescable   // a new run is "open" only if more deletes may join it
-            XposedBridge.log("$TAG [KB] undo PUSH run=$undoRunId coalescable=$coalescable anchor=$anchor len=${removed.length} depth=${undoStack.size} text='${removed.take(30)}'")
+        } else {
+            XposedBridge.log("$TAG [KB] undo PUSH run=${out.runId} coalescable=$coalescable anchor=$anchor len=${removed.length} depth=${out.depth} text='${removed.take(30)}'")
         }
     }
 
     // Restore the most recent deletion: re-insert at its anchor, caret after the text.
     // If the anchor is no longer valid (text changed a lot), fall back to the cursor.
     private fun undo(ims: InputMethodService) {
-        val rec = synchronized(undoStack) { undoStack.removeLastOrNull() }
+        val ic = ims.currentInputConnection
+        val len = if (ic != null) readLen(ims) else -1
+        val rec = synchronized(undoStack) { undoStack.pop(len) }
         if (rec == null) { XposedBridge.log("$TAG [KB] undo: nothing to restore"); return }
         runOpen = false   // restoring is not a deletion run; next delete starts fresh
-        val ic = ims.currentInputConnection ?: return
+        if (ic == null) return
         suppressUndoCapture = true
         try {
-            val len = readLen(ims)
-            val valid = rec.anchor >= 0 && (len < 0 || rec.anchor <= len)
             ic.beginBatchEdit()
-            if (valid) {
-                ic.setSelection(rec.anchor, rec.anchor)
-                ic.commitText(rec.deletedText, 1)
-                XposedBridge.log("$TAG [KB] undo APPLY anchor=${rec.anchor} len=${rec.deletedText.length} text='${rec.deletedText.take(40)}'")
+            val anchor = rec.anchor
+            if (anchor != null) {
+                ic.setSelection(anchor, anchor)
+                ic.commitText(rec.text, 1)
+                XposedBridge.log("$TAG [KB] undo APPLY anchor=$anchor len=${rec.text.length} text='${rec.text.take(40)}'")
             } else {
-                ic.commitText(rec.deletedText, 1)  // fallback: at current cursor
-                XposedBridge.log("$TAG [KB] undo APPLY fallback-at-cursor len=${rec.deletedText.length} text='${rec.deletedText.take(40)}' (anchor=${rec.anchor} len=$len)")
+                ic.commitText(rec.text, 1)  // fallback: at current cursor
+                XposedBridge.log("$TAG [KB] undo APPLY fallback-at-cursor len=${rec.text.length} text='${rec.text.take(40)}' (anchor=invalid len=$len)")
             }
             ic.endBatchEdit()
             // Refresh the shadow so this re-insertion isn't recaptured as an edit.
@@ -3478,7 +3444,11 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             }
 
             for (id in plan.evict) {
-                db.delete(id)?.let { store.deleteHash(it) }
+                val released = db.delete(id)
+                // Never unlink the bytes the incoming row is about to reference: a duplicate
+                // image at the entry cap evicts its own old row, but the files must survive
+                // for the row inserted below. Releasing them here left a broken entry.
+                if (released != null && released != saved.hash) store.deleteHash(released)
             }
 
             val rowId = db.insertImage(
@@ -3719,22 +3689,6 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             for (i in 0 until view.childCount) {
                 logViewHierarchy(view.getChildAt(i), depth + 1)
             }
-        }
-    }
-
-    // Post-measurement tree log — shows actual pixel sizes, visibility, layoutParams
-    private fun logFullTree(view: View, indent: String = "") {
-        val vis = when (view.visibility) {
-            View.VISIBLE -> "VIS"; View.INVISIBLE -> "INVIS"; View.GONE -> "GONE"; else -> "?"
-        }
-        fun lpStr(n: Int) = when (n) { -1 -> "MATCH"; -2 -> "WRAP"; else -> "$n" }
-        val lp = view.layoutParams
-        val lpDesc = if (lp != null) "${lpStr(lp.width)}x${lpStr(lp.height)}" else "null"
-        XposedBridge.log("$TAG [TREE] $indent${view.javaClass.simpleName} " +
-            "${view.width}x${view.height} lp=$lpDesc vis=$vis alpha=${view.alpha} " +
-            "tag=${view.tag} elev=${view.elevation.toInt()}")
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) logFullTree(view.getChildAt(i), "$indent  ")
         }
     }
 

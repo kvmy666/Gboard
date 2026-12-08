@@ -21,9 +21,6 @@ object ClipboardImagePolicy {
     const val DEFAULT_MAX_ENTRIES = 50
     const val DEFAULT_MAX_BYTES = 100L * 1024 * 1024
 
-    val ENTRY_OPTIONS = listOf(20, 50, 100)
-    val BYTE_OPTIONS = listOf(25L, 50L, 100L, 200L).map { it * 1024 * 1024 }
-
     /** One stored image entry, as far as the budget is concerned. */
     data class Candidate(
         val id: Long,

@@ -11,7 +11,13 @@ import org.json.JSONObject
  * Stateless and pure, so it is safe to call from any hooked process.
  */
 object GbpPrefsJson {
-    /** Flattens a JSON object of string values into a plain map. Never throws. */
+    /**
+     * Flattens a JSON object of string values into a plain map.
+     *
+     * Throws [org.json.JSONException] on malformed input (non-JSON, a top-level array,
+     * an empty string). Every hook caller wraps the call in try/catch and falls back to
+     * the next prefs source, so the exception is the signal, not a crash path.
+     */
     fun parse(text: String): Map<String, String> {
         val json = JSONObject(text)
         val map = HashMap<String, String>(json.length())

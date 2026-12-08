@@ -153,4 +153,126 @@ class ClipboardImagePolicyTest {
     fun `animated sources are labelled GIF`() {
         assertTrue(ClipboardImagePolicy.rowLabel(100, 100, 1024, animated = true).startsWith("GIF"))
     }
+
+    // ── exact budget boundaries ─────────────────────────────────────────
+
+    @Test
+    fun `a vault one below the entry cap accepts without eviction`() {
+        val existing = listOf(c(1, MB, ts = 1), c(2, MB, ts = 2))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, "new", MB, maxEntries = 3, maxBytes = 100 * MB
+        )
+        assertFalse(plan.blocked)
+        assertTrue("size 2 + 1 == cap 3 must fit", plan.evict.isEmpty())
+    }
+
+    @Test
+    fun `a vault exactly at the entry cap evicts one`() {
+        val existing = listOf(c(1, MB, ts = 1), c(2, MB, ts = 2), c(3, MB, ts = 3))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, "new", MB, maxEntries = 3, maxBytes = 100 * MB
+        )
+        assertFalse(plan.blocked)
+        assertEquals(listOf(1L), plan.evict)
+    }
+
+    @Test
+    fun `a byte total exactly at the cap accepts without eviction`() {
+        val existing = listOf(c(1, 100 * MB, ts = 1))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, "new", 0L, maxEntries = 100, maxBytes = 100 * MB
+        )
+        assertFalse(plan.blocked)
+        assertTrue("100 MB stored + 0 == cap", plan.evict.isEmpty())
+    }
+
+    @Test
+    fun `one byte over the cap evicts`() {
+        val existing = listOf(c(1, 100 * MB, ts = 1))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, "new", 1L, maxEntries = 100, maxBytes = 100 * MB
+        )
+        assertFalse(plan.blocked)
+        assertEquals(listOf(1L), plan.evict)
+    }
+
+    @Test
+    fun `an all-pinned vault inside the budget is not blocked`() {
+        val existing = listOf(c(1, MB, pinned = true, ts = 1))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, "new", MB, maxEntries = 10, maxBytes = 100 * MB
+        )
+        assertFalse(plan.blocked)
+        assertTrue(plan.evict.isEmpty())
+    }
+
+    @Test
+    fun `an entry cap of zero refuses a new image`() {
+        val plan = ClipboardImagePolicy.planEviction(
+            emptyList(), "new", MB, maxEntries = 0, maxBytes = 100 * MB
+        )
+        assertTrue(plan.blocked)
+    }
+
+    @Test
+    fun `equal timestamps evict the first candidate deterministically`() {
+        val existing = listOf(c(7, MB, ts = 500), c(9, MB, ts = 500))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, "new", MB, maxEntries = 2, maxBytes = 100 * MB
+        )
+        assertEquals(listOf(7L), plan.evict)
+    }
+
+    @Test
+    fun `a duplicate at the entry cap is the entry that must go`() {
+        // Re-copying a stored image adds an entry but no bytes. At the cap the old copy is
+        // the victim; the caller must then keep the shared files for the new row.
+        val existing = listOf(c(1, MB, ts = 1, hash = "dup"), c(2, MB, ts = 2, hash = "other"))
+        val plan = ClipboardImagePolicy.planEviction(
+            existing, incomingHash = "dup", incomingBytes = MB, maxEntries = 2, maxBytes = 100 * MB
+        )
+        assertEquals(listOf(1L), plan.evict)
+    }
+
+    @Test
+    fun `distinctBytes ignores entries without a hash`() {
+        val entries = listOf(
+            c(1, 10 * MB, hash = null),
+            c(2, 5 * MB, hash = "hashed")
+        )
+        assertEquals(5 * MB, ClipboardImagePolicy.distinctBytes(entries))
+        assertEquals(0L, ClipboardImagePolicy.distinctBytes(emptyList()))
+    }
+
+    // ── sampling and scaling at the exact edge ─────────────────────────
+
+    @Test
+    fun `sampleSize stays 1 when the long edge equals the cap`() {
+        assertEquals(1, ClipboardImagePolicy.sampleSizeFor(2048, 2048, 2048))
+        assertEquals(2, ClipboardImagePolicy.sampleSizeFor(4096, 2048, 2048))
+    }
+
+    @Test
+    fun `scaledSize leaves a bitmap exactly at the cap untouched`() {
+        assertEquals(2048 to 1024, ClipboardImagePolicy.scaledSize(2048, 1024, 2048))
+        assertEquals(2048 to 1024, ClipboardImagePolicy.scaledSize(2049, 1024, 2048))
+    }
+
+    @Test
+    fun `formatBytes switches units at the exact boundary`() {
+        assertEquals("1023 B", ClipboardImagePolicy.formatBytes(1023))
+        assertEquals("1 KB", ClipboardImagePolicy.formatBytes(1024))
+        assertEquals("1023 KB", ClipboardImagePolicy.formatBytes(1024L * 1024 - 1))
+        assertEquals("1.0 MB", ClipboardImagePolicy.formatBytes(1024L * 1024))
+        assertEquals("1.0 GB", ClipboardImagePolicy.formatBytes(1024L * 1024 * 1024))
+    }
+
+    @Test
+    fun `row label omits unknown dimensions and marks screenshots`() {
+        assertEquals("Image · 1 KB", ClipboardImagePolicy.rowLabel(0, 0, 1024, animated = false))
+        assertEquals(
+            "Screenshot · 100×200 · 1 KB",
+            ClipboardImagePolicy.rowLabel(100, 200, 1024, animated = false, screenshot = true)
+        )
+    }
 }

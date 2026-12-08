@@ -12,9 +12,9 @@ import java.text.Normalizer
  * Matching is multi-word AND, case- and accent-insensitive, ranked
  * exact > prefix > word-start > substring. Each whitespace-separated token must
  * appear as a contiguous substring (no fuzzy/subsequence — it over-matches long
- * entries). Match index ranges are reported against the
- * ORIGINAL (un-normalized) text for highlighting, which is valid because
- * [normalize] is a per-character 1:1 transform after combining marks are removed.
+ * entries). Match index ranges are reported against the ORIGINAL (un-normalized)
+ * text for highlighting: normalization removes combining marks, so it shortens the
+ * string, and the original offsets are recovered through [normalizeIndexed]'s map.
  */
 object ClipboardSearch {
 
@@ -33,13 +33,41 @@ object ClipboardSearch {
     private val COMBINING_MARKS = Regex("\\p{Mn}+")
 
     /**
-     * Lowercase + strip diacritics. NFD decomposes accented chars into base +
-     * combining mark; removing the marks keeps a 1:1 mapping to the original
-     * string's character positions (base letters are preserved in order), so the
-     * resulting indices line up with the original text for highlighting.
+     * Lowercase + strip diacritics. NFD decomposes an accented char into base +
+     * combining mark, then the marks are dropped. Dropping them shortens the string,
+     * so the result alone cannot be used for highlighting — see [normalizeIndexed].
      */
-    fun normalize(s: String): String =
-        COMBINING_MARKS.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "").lowercase()
+    fun normalize(s: String): String = normalizeIndexed(s).first
+
+    /**
+     * Normalize while remembering where every surviving character came from.
+     *
+     * @return the normalized text and, for each normalized UTF-16 unit, the UTF-16 index
+     *   of the original code point that produced it. A code point that expands (a
+     *   surrogate pair, a lower-casing that emits two units) maps every unit to the same
+     *   original index, which is exactly what a highlight span needs.
+     */
+    private fun normalizeIndexed(s: String): Pair<String, IntArray> {
+        val out = StringBuilder(s.length)
+        val map = java.util.ArrayList<Int>(s.length)
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            val piece = COMBINING_MARKS.replace(
+                Normalizer.normalize(String(Character.toChars(cp)), Normalizer.Form.NFD), ""
+            ).lowercase()
+            for (ch in piece) {
+                out.append(ch)
+                map.add(i)
+            }
+            i += Character.charCount(cp)
+        }
+        val raw = out.toString()
+        // Apply the whole-string lower-casing for its context rules (e.g. final sigma);
+        // it only changes length for inputs that stripping has already removed.
+        val lower = raw.lowercase()
+        return (if (lower.length == raw.length) lower else raw) to map.toIntArray()
+    }
 
     /**
      * Filter + rank [entries] for [query]. A blank query returns every entry in
@@ -55,7 +83,7 @@ object ClipboardSearch {
 
         val out = ArrayList<Scored>(entries.size)
         for (entry in entries) {
-            val hay = normalize(entry.text)
+            val (hay, map) = normalizeIndexed(entry.text)
             var total = 0
             val ranges = ArrayList<IntRange>(tokens.size)
             var allMatched = true
@@ -63,7 +91,7 @@ object ClipboardSearch {
                 val m = matchToken(hay, token)
                 if (m == null) { allMatched = false; break }
                 total += m.score
-                if (m.range != null) ranges.add(m.range)
+                m.range?.let { originalRange(it, entry.text, map) }?.let { ranges.add(it) }
             }
             if (allMatched) out.add(Scored(entry, total, mergeRanges(ranges)))
         }
@@ -96,6 +124,20 @@ object ClipboardSearch {
         // subsequence/fuzzy matching: on long clipboard entries it matches almost
         // any letters-in-order, producing confusing false positives.)
         return null
+    }
+
+    /**
+     * Map a range in normalized text back to the original text. `map` has one entry per
+     * normalized UTF-16 unit, so the span covers the source code points exactly, including
+     * the combining marks removed inside it.
+     */
+    private fun originalRange(range: IntRange, original: String, map: IntArray): IntRange? {
+        if (range.isEmpty() || map.isEmpty()) return null
+        val first = map[range.first.coerceIn(map.indices)]
+        val lastSource = map[range.last.coerceIn(map.indices)]
+        val end = (lastSource + Character.charCount(original.codePointAt(lastSource)))
+            .coerceAtMost(original.length)
+        return if (end > first) first until end else null
     }
 
     /** Merge overlapping/adjacent ranges so highlight spans don't collide. */
