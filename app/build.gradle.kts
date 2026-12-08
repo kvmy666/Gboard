@@ -101,6 +101,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)
+    implementation("androidx.compose.animation:animation-graphics")
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.activity.compose)
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")

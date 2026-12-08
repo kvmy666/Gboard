@@ -11,4 +11,5 @@ import android.view.View
  */
 internal object GlyphProbe {
     @Volatile var lastVaultContent: View? = null
+    @Volatile var lastEntryOptionsContent: View? = null
 }

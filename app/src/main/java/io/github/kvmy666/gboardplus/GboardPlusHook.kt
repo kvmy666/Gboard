@@ -851,13 +851,13 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             setPadding(px, (18f * dp).toInt(), px, 0)
         }
         card.addView(TextView(ctx).apply {
-            text = "Undo Delete"
+            text = "Undo delete"
             setTextColor(UI.TEXT); textSize = 17f; gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         val snippet = preview.replace("\n", " ").let { if (it.length > 60) it.take(60) + "…" else it }
         card.addView(TextView(ctx).apply {
-            text = "Restore “$snippet”?"
+            text = "Put back “$snippet”?"
             setTextColor(UI.TEXT_DIM); textSize = 13f; gravity = Gravity.CENTER
             setPadding(0, (8f * dp).toInt(), 0, (16f * dp).toInt())
         })
@@ -1524,22 +1524,26 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         // unchanged; if the icon can't be resolved we fall back to the emoji.
         fun makeBtn(emoji: String): View {
             val icon = if (cachedUseIcons) when (emoji.codePointAt(0)) {
-                0x1F4CB -> "ic_clipboard"      // 📋
-                0x2702  -> "ic_select_all"     // ✂️
-                0x2B05, 0x27A1 -> "ic_cursor"  // ⬅️ ➡️
-                0x1F58D -> "ic_select_mode"    // 🖍️
-                0x1F579 -> "ic_trackpad"       // 🕹️
-                0x2605, 0x2B50 -> "ic_shortcut"  // ★ ⭐
-                0x21A9  -> "ic_undo"           // ↩️
-                0x1F4E5 -> "ic_paste"          // 📥
+                0x1F4CB -> "ic_clipboard"                 // 📋
+                0x2702  -> "ic_select_all"                // ✂️
+                0x2B05  -> "ic_lucide_chevrons_left"      // ⬅️
+                0x27A1  -> "ic_lucide_chevrons_right"     // ➡️
+                0x1F58D -> "ic_select_mode"               // 🖍️
+                0x1F579 -> "ic_trackpad"                  // 🕹️
+                0x2605, 0x2B50 -> "ic_shortcut"           // ★ ⭐
+                0x21A9  -> "ic_undo_2"                    // ↩️
+                0x1F4E5 -> "ic_paste"                     // 📥
                 else -> null
             } else null
             if (icon != null) {
                 val d = iconDrawable(ctx, icon, iconTint)
                 XposedBridge.log("$TAG [KB] icon $icon resolved=${d != null}")
                 if (d != null) {
-                    return ImageView(ctx).apply {
+                    return GlyphIconView(ctx).apply {
                         setImageDrawable(d)
+                        // One-shot animation on finger-down; no listener is added, so the
+                        // click/drag handlers S3 installs keep working untouched.
+                        oneShot = iconDrawable(ctx, "avd_$icon", iconTint)
                         scaleType = ImageView.ScaleType.CENTER_INSIDE
                         val pad = (8f * dp).toInt()
                         setPadding(pad, pad, pad, pad)
@@ -2202,14 +2206,23 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         // y offset = upward shift from the bottom edge.
         var curX = selMenuOffX ?: 0
         var curY = selMenuOffY ?: (anchor.height + (8f * dp).toInt())
-        val handle = TextView(ctx).apply {
-            text = "⋮⋮"
-            textSize = 16f
-            setTextColor(UI.TEXT_DIM)
-            gravity = Gravity.CENTER
-            minWidth = (28f * dp).toInt()
-            minHeight = (48f * dp).toInt()
-            setPadding((4f * dp).toInt(), 0, (4f * dp).toInt(), 0)
+        val handle: View = if (cachedUseIcons) {
+            GlyphViews.iconView(ctx, moduleRes, "ic_lucide_grip_vertical", "⋮⋮",
+                UI.TEXT_DIM, (20f * dp).toInt()).apply {
+                minimumWidth = (28f * dp).toInt()
+                minimumHeight = (48f * dp).toInt()
+                setPadding((4f * dp).toInt(), 0, (4f * dp).toInt(), 0)
+            }
+        } else {
+            TextView(ctx).apply {
+                text = "⋮⋮"
+                textSize = 16f
+                setTextColor(UI.TEXT_DIM)
+                gravity = Gravity.CENTER
+                minWidth = (28f * dp).toInt()
+                minHeight = (48f * dp).toInt()
+                setPadding((4f * dp).toInt(), 0, (4f * dp).toInt(), 0)
+            }
         }
         var downRawX = 0f; var downRawY = 0f; var startX = 0; var startY = 0
         handle.setOnTouchListener { _, e ->
@@ -2232,7 +2245,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         bar.addView(handle, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
 
-        fun item(icon: String, label: String, onClick: () -> Unit) {
+        fun item(glyphName: String?, emoji: String, label: String, onClick: () -> Unit) {
             val chip = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -2241,11 +2254,15 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 setPadding((8f * dp).toInt(), (6f * dp).toInt(), (8f * dp).toInt(), (6f * dp).toInt())
                 background = ripple(null, 12f * dp)
             }
-            chip.addView(TextView(ctx).apply {
-                text = icon
-                textSize = 17f
-                gravity = Gravity.CENTER
-            })
+            if (cachedUseIcons && glyphName != null) {
+                chip.addView(GlyphViews.iconView(ctx, moduleRes, glyphName, emoji, UI.TEXT, (20f * dp).toInt()))
+            } else {
+                chip.addView(TextView(ctx).apply {
+                    text = emoji
+                    textSize = 17f
+                    gravity = Gravity.CENTER
+                })
+            }
             chip.addView(TextView(ctx).apply {
                 text = label
                 setTextColor(UI.TEXT)
@@ -2262,7 +2279,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
-        item("✂️", "Cut") {
+        item("ic_lucide_scissors", "✂️", "Cut") {
             val ic = ims.currentInputConnection
             val s = selectedText()
             if (ic != null && !s.isNullOrEmpty()) {
@@ -2271,18 +2288,18 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             }
             popup.dismiss()
         }
-        item("📋", "Copy") {
+        item("ic_copy", "📋", "Copy") {
             val s = selectedText()
             if (!s.isNullOrEmpty()) clip()?.setPrimaryClip(ClipData.newPlainText("", s))
             popup.dismiss()
         }
-        item("📥", "Paste") {
+        item("ic_paste", "📥", "Paste") {
             val ic = ims.currentInputConnection
             val t = clip()?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)
             if (ic != null && !t.isNullOrEmpty()) ic.commitText(t, 1)
             popup.dismiss()
         }
-        item("🔳", "All") {
+        item("ic_lucide_square_dashed", "🔳", "All") {
             ims.currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
             // keep the bar open so the user can immediately Cut/Copy the whole field
         }
@@ -2487,22 +2504,31 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             gravity = Gravity.CENTER_VERTICAL
             setPadding((16f * dp).toInt(), (12f * dp).toInt(), (10f * dp).toInt(), (8f * dp).toInt())
         }
-        val title = TextView(ctx).apply {
-            text = "📋  Clipboard"
-            textSize = 15f
-            setTextColor(UI.TEXT)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        val titleChip = GlyphViews.chip(
+            ctx, moduleRes,
+            if (cachedUseIcons) "ic_clipboard" else null,
+            "📋", "Clipboard history", UI.TEXT, (18f * dp).toInt(), 15f
+        )
+        titleChip.label.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        val closeBtn: View = if (cachedUseIcons) {
+            GlyphViews.iconView(ctx, moduleRes, "ic_lucide_x", "✕",
+                UI.TEXT_DIM, (20f * dp).toInt()).apply {
+                minimumWidth = (36f * dp).toInt()
+                minimumHeight = (36f * dp).toInt()
+                setPadding((8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt(), (8f * dp).toInt())
+            }
+        } else {
+            TextView(ctx).apply {
+                text = "✕"
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(UI.TEXT_DIM)
+                minWidth = (36f * dp).toInt()
+                minHeight = (36f * dp).toInt()
+                background = ripple(null, 18f * dp)
+            }
         }
-        val closeBtn = TextView(ctx).apply {
-            text = "✕"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTextColor(UI.TEXT_DIM)
-            minWidth = (36f * dp).toInt()
-            minHeight = (36f * dp).toInt()
-            background = ripple(null, 18f * dp)
-        }
-        headerRow.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        headerRow.addView(titleChip.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         headerRow.addView(closeBtn)
         outerContainer.addView(headerRow)
 
@@ -2512,16 +2538,22 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             background = roundRect(UI.SURFACE, 12f * dp)
             setPadding((3f * dp).toInt(), (3f * dp).toInt(), (3f * dp).toInt(), (3f * dp).toInt())
         }
-        fun tab(label: String) = TextView(ctx).apply {
-            text = label
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setPadding(0, (8f * dp).toInt(), 0, (8f * dp).toInt())
+        fun tab(name: String, emoji: String, label: String): GlyphViews.Chip {
+            val c = GlyphViews.chip(
+                ctx, moduleRes,
+                if (cachedUseIcons) name else null,
+                emoji, label, UI.TEXT_DIM, (18f * dp).toInt(), 12f
+            )
+            c.root.gravity = Gravity.CENTER
+            c.root.setPadding(0, (8f * dp).toInt(), 0, (8f * dp).toInt())
+            c.label.gravity = Gravity.CENTER
+            return c
         }
-        val tabAll = tab("🐈‍⬛ All")
-        val tabFav = tab("❣️ Favorites")
-        tabStrip.addView(tabAll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        tabStrip.addView(tabFav, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // Emoji-mode typo fix: the old "🐈‍⬛ All" read as a black cat.
+        val tabAll = tab("ic_lucide_list", "🗂️", "All")
+        val tabFav = tab("ic_lucide_heart", "❣️", "Favorites")
+        tabStrip.addView(tabAll.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        tabStrip.addView(tabFav.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         outerContainer.addView(tabStrip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { setMargins((14f * dp).toInt(), 0, (14f * dp).toInt(), (8f * dp).toInt()) })
@@ -2545,15 +2577,25 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(0, (10f * dp).toInt(), 0, (10f * dp).toInt())
         }
-        val searchClear = TextView(ctx).apply {
-            text = "✕"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(UI.TEXT_DIM)
-            minWidth = (32f * dp).toInt()
-            minHeight = (32f * dp).toInt()
-            background = ripple(null, 16f * dp)
-            visibility = View.GONE
+        val searchClear: View = if (cachedUseIcons) {
+            GlyphViews.iconView(ctx, moduleRes, "ic_lucide_x", "✕",
+                UI.TEXT_DIM, (18f * dp).toInt()).apply {
+                minimumWidth = (32f * dp).toInt()
+                minimumHeight = (32f * dp).toInt()
+                setPadding((7f * dp).toInt(), (7f * dp).toInt(), (7f * dp).toInt(), (7f * dp).toInt())
+                visibility = View.GONE
+            }
+        } else {
+            TextView(ctx).apply {
+                text = "✕"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(UI.TEXT_DIM)
+                minWidth = (32f * dp).toInt()
+                minHeight = (32f * dp).toInt()
+                background = ripple(null, 16f * dp)
+                visibility = View.GONE
+            }
         }
         searchRow.addView(searchField, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         searchRow.addView(searchClear)
@@ -2562,7 +2604,11 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         ).apply { setMargins((14f * dp).toInt(), 0, (14f * dp).toInt(), (8f * dp).toInt()) })
 
         // ── Toolbar: sort chip + delete all chip ──
-        val sortLabels = listOf("Newest ↓", "Oldest ↑", "📌 First", "❣️ First")
+        // Icon mode drops the decorative emoji from the labels; emoji mode keeps today's.
+        val sortLabels = if (cachedUseIcons)
+            listOf("Newest", "Oldest", "Pinned first", "Favorites first")
+        else
+            listOf("Newest ↓", "Oldest ↑", "📌 First", "❣️ First")
         val sortModes = listOf(
             ClipboardDatabase.SortMode.NEWEST,
             ClipboardDatabase.SortMode.OLDEST,
@@ -2575,40 +2621,44 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             setPadding((14f * dp).toInt(), 0, (14f * dp).toInt(), (8f * dp).toInt())
         }
         val chipR = 10f * dp
-        val sortBtn = TextView(ctx).apply {
-            text = "⇅  " + sortLabels[sortModes.indexOf(clipSortMode).coerceAtLeast(0)]
-            setTextColor(UI.TEXT)
-            textSize = 11f
-            setPadding((12f * dp).toInt(), (7f * dp).toInt(), (12f * dp).toInt(), (7f * dp).toInt())
-            background = ripple(UI.SURFACE, chipR)
-        }
-        val searchBtn = TextView(ctx).apply {
-            text = "🔍  Search"
-            setTextColor(UI.TEXT)
-            textSize = 11f
-            setPadding((12f * dp).toInt(), (7f * dp).toInt(), (12f * dp).toInt(), (7f * dp).toInt())
-            background = ripple(UI.SURFACE, chipR)
-        }
+        val sortChip = GlyphViews.chip(
+            ctx, moduleRes,
+            if (cachedUseIcons) "ic_lucide_arrow_up_down" else null,
+            "⇅", sortLabels[sortModes.indexOf(clipSortMode).coerceAtLeast(0)],
+            UI.TEXT, (14f * dp).toInt(), 11f
+        )
+        sortChip.root.setPadding((12f * dp).toInt(), (7f * dp).toInt(), (12f * dp).toInt(), (7f * dp).toInt())
+        sortChip.root.background = ripple(UI.SURFACE, chipR)
+        val searchChip = GlyphViews.chip(
+            ctx, moduleRes,
+            if (cachedUseIcons) "ic_lucide_search" else null,
+            "🔍", "Search", UI.TEXT, (14f * dp).toInt(), 11f
+        )
+        searchChip.root.setPadding((12f * dp).toInt(), (7f * dp).toInt(), (12f * dp).toInt(), (7f * dp).toInt())
+        searchChip.root.background = ripple(UI.SURFACE, chipR)
         // The single "Delete all" is now two type-scoped buttons. They must NEVER touch
         // the other type — that is the highest-risk regression in this feature, and it is
         // enforced in SQL by softDeleteAll(kind) rather than trusted to the caller.
-        fun dangerChip(label: String) = TextView(ctx).apply {
-            text = label
-            setTextColor(UI.DANGER)
-            textSize = 11f
-            setPadding((10f * dp).toInt(), (7f * dp).toInt(), (10f * dp).toInt(), (7f * dp).toInt())
-            background = ripple(Color.parseColor("#1FFF6B6B"), chipR)
+        fun dangerChip(label: String): GlyphViews.Chip {
+            val c = GlyphViews.chip(
+                ctx, moduleRes,
+                if (cachedUseIcons) "ic_lucide_trash_2" else null,
+                "🗑", label, UI.DANGER, (14f * dp).toInt(), 11f
+            )
+            c.root.setPadding((10f * dp).toInt(), (7f * dp).toInt(), (10f * dp).toInt(), (7f * dp).toInt())
+            c.root.background = ripple(Color.parseColor("#1FFF6B6B"), chipR)
+            return c
         }
-        val deleteTextsBtn = dangerChip("🗑  Texts")
-        val deleteImagesBtn = dangerChip("🗑  Images")
+        val deleteTextsBtn = dangerChip("Texts")
+        val deleteImagesBtn = dangerChip("Images")
 
-        sortRow.addView(sortBtn)
+        sortRow.addView(sortChip.root)
         sortRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        sortRow.addView(searchBtn)
+        sortRow.addView(searchChip.root)
         sortRow.addView(View(ctx), LinearLayout.LayoutParams((6f * dp).toInt(), 1))
-        sortRow.addView(deleteTextsBtn)
+        sortRow.addView(deleteTextsBtn.root)
         sortRow.addView(View(ctx), LinearLayout.LayoutParams((6f * dp).toInt(), 1))
-        sortRow.addView(deleteImagesBtn)
+        sortRow.addView(deleteImagesBtn.root)
         outerContainer.addView(sortRow)
 
         // ── Undo bar: hidden until a delete arms it, then ticks 15 → 0 ──
@@ -2624,16 +2674,16 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             textSize = 12f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val undoBtn = TextView(ctx).apply {
-            text = "↩  Undo"
-            setTextColor(UI.ACCENT)
-            textSize = 12f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setPadding((12f * dp).toInt(), (6f * dp).toInt(), (12f * dp).toInt(), (6f * dp).toInt())
-            background = ripple(null, 10f * dp)
-        }
+        val undoChip = GlyphViews.chip(
+            ctx, moduleRes,
+            if (cachedUseIcons) "ic_undo_button" else null,
+            "↩", "Undo", UI.ACCENT, (14f * dp).toInt(), 12f
+        )
+        undoChip.label.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        undoChip.root.setPadding((12f * dp).toInt(), (6f * dp).toInt(), (12f * dp).toInt(), (6f * dp).toInt())
+        undoChip.root.background = ripple(null, 10f * dp)
         undoBar.addView(undoLabel)
-        undoBar.addView(undoBtn)
+        undoBar.addView(undoChip.root)
         outerContainer.addView(undoBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { setMargins((14f * dp).toInt(), 0, (14f * dp).toInt(), (8f * dp).toInt()) })
@@ -2670,12 +2720,14 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             elevation = 16f * dp
         }
 
-        fun updateTabs() {
+        fun paintTab(tab: GlyphViews.Chip, active: Boolean) {
             val r = 9f * dp
-            tabAll.background = if (!showFavoritesOnly) roundRect(UI.ACCENT_BG, r) else null
-            tabAll.setTextColor(if (!showFavoritesOnly) UI.ACCENT else UI.TEXT_DIM)
-            tabFav.background = if (showFavoritesOnly) roundRect(UI.ACCENT_BG, r) else null
-            tabFav.setTextColor(if (showFavoritesOnly) UI.ACCENT else UI.TEXT_DIM)
+            tab.root.background = if (active) roundRect(UI.ACCENT_BG, r) else null
+            tab.label.setTextColor(if (active) UI.ACCENT else UI.TEXT_DIM)
+        }
+        fun updateTabs() {
+            paintTab(tabAll, !showFavoritesOnly)
+            paintTab(tabFav, showFavoritesOnly)
         }
 
         fun reloadList() {
@@ -2696,7 +2748,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     statsLabel.visibility = if (cachedClipImages || imgCount > 0) View.VISIBLE else View.GONE
                     statsLabel.text = when {
                         hint != null -> hint
-                        else -> "Images: $imgCount item${if (imgCount == 1) "" else "s"} · " +
+                        else -> "Images: $imgCount item${if (imgCount == 1) "" else "s"}, " +
                             "${ClipboardImagePolicy.formatBytes(imgBytes)} / " +
                             ClipboardImagePolicy.formatBytes(cachedImgMaxBytes)
                     }
@@ -2709,7 +2761,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                         listContainer.addView(TextView(ctx).apply {
                             text = when {
                                 query.isNotBlank() -> "No matches for \"$query\""
-                                showFavoritesOnly  -> "No favorites yet — long-press an entry and tap ★"
+                                showFavoritesOnly  -> "No favorites yet. Long-press an entry and tap the heart."
                                 else               -> "No clipboard history yet"
                             }
                             setTextColor(UI.TEXT_DIM)
@@ -2725,21 +2777,40 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                         val remaining = rows.size - shown
                         if (remaining > 0) {
                             val more = remaining.coerceAtMost(pageSize)
-                            listContainer.addView(TextView(ctx).apply {
-                                text = "♾️  Load $more more  ($remaining left)"
-                                setTextColor(UI.ACCENT)
-                                textSize = 13f
-                                gravity = Gravity.CENTER
-                                background = ripple(UI.SURFACE, 12f * dp)
-                                setPadding(0, (12f * dp).toInt(), 0, (12f * dp).toInt())
-                                layoutParams = LinearLayout.LayoutParams(
+                            val moreView: View = if (cachedUseIcons) {
+                                val c = GlyphViews.chip(
+                                    ctx, moduleRes, "ic_lucide_chevrons_down", "♾️",
+                                    "Load $more more ($remaining left)", UI.ACCENT, (16f * dp).toInt(), 13f
+                                )
+                                c.root.gravity = Gravity.CENTER
+                                c.root.background = ripple(UI.SURFACE, 12f * dp)
+                                c.root.setPadding(0, (12f * dp).toInt(), 0, (12f * dp).toInt())
+                                c.root.layoutParams = LinearLayout.LayoutParams(
                                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                                 ).apply { setMargins(0, (6f * dp).toInt(), 0, (2f * dp).toInt()) }
-                                setOnClickListener {
+                                c.root.setOnClickListener {
                                     displayLimit += pageSize
                                     reloadList()
                                 }
-                            })
+                                c.root
+                            } else {
+                                TextView(ctx).apply {
+                                    text = "♾️  Load $more more  ($remaining left)"
+                                    setTextColor(UI.ACCENT)
+                                    textSize = 13f
+                                    gravity = Gravity.CENTER
+                                    background = ripple(UI.SURFACE, 12f * dp)
+                                    setPadding(0, (12f * dp).toInt(), 0, (12f * dp).toInt())
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply { setMargins(0, (6f * dp).toInt(), 0, (2f * dp).toInt()) }
+                                    setOnClickListener {
+                                        displayLimit += pageSize
+                                        reloadList()
+                                    }
+                                }
+                            }
+                            listContainer.addView(moreView)
                         }
                     }
                     // A rebuild triggered by something other than the user (a screenshot
@@ -2761,16 +2832,16 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         }
 
         closeBtn.setOnClickListener { popup.dismiss() }
-        tabAll.setOnClickListener {
+        tabAll.root.setOnClickListener {
             if (showFavoritesOnly) { showFavoritesOnly = false; displayLimit = pageSize; updateTabs(); reloadList() }
         }
-        tabFav.setOnClickListener {
+        tabFav.root.setOnClickListener {
             if (!showFavoritesOnly) { showFavoritesOnly = true; displayLimit = pageSize; updateTabs(); reloadList() }
         }
-        sortBtn.setOnClickListener {
+        sortChip.root.setOnClickListener {
             val idx = (sortModes.indexOf(clipSortMode) + 1) % sortModes.size
             clipSortMode = sortModes[idx]
-            sortBtn.text = "⇅  " + sortLabels[idx]
+            sortChip.setLabel(sortLabels[idx])
             displayLimit = pageSize
             reloadList()
         }
@@ -2790,7 +2861,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     reloadList()
                     return
                 }
-                undoLabel.text = "$pendingDeleteLabel · ${remain}s"
+                undoLabel.text = "$pendingDeleteLabel (${remain}s)"
                 undoBar.postDelayed(this, 250L)
             }
         }
@@ -2829,10 +2900,10 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             }
         }
 
-        deleteTextsBtn.setOnClickListener { deleteAllOfKind(ClipboardDatabase.KIND_TEXT) }
-        deleteImagesBtn.setOnClickListener { deleteAllOfKind(ClipboardDatabase.KIND_IMAGE) }
+        deleteTextsBtn.root.setOnClickListener { deleteAllOfKind(ClipboardDatabase.KIND_TEXT) }
+        deleteImagesBtn.root.setOnClickListener { deleteAllOfKind(ClipboardDatabase.KIND_IMAGE) }
 
-        undoBtn.setOnClickListener {
+        undoChip.root.setOnClickListener {
             hideUndo()
             dbExecutor.submit {
                 val n = db.undoPendingDelete()
@@ -2874,8 +2945,8 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
         // ── Search wiring ──
         fun styleSearchChip(active: Boolean) {
-            searchBtn.setTextColor(if (active) UI.ACCENT else UI.TEXT)
-            searchBtn.background = ripple(if (active) UI.ACCENT_BG else UI.SURFACE, chipR)
+            searchChip.label.setTextColor(if (active) UI.ACCENT else UI.TEXT)
+            searchChip.root.background = ripple(if (active) UI.ACCENT_BG else UI.SURFACE, chipR)
         }
         val searchDebounce = Runnable {
             displayLimit = pageSize
@@ -2951,7 +3022,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             clipSearchIC?.getEditable()?.clear()
             searchField.setText("")
         }
-        searchBtn.setOnClickListener {
+        searchChip.root.setOnClickListener {
             if (searchRow.visibility == View.VISIBLE) closeSearch(clearText = true) else openSearch()
         }
         // Never leave the IC redirected once the popup is gone.
@@ -2963,6 +3034,7 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             pendingScrollRestoreY = -1
         }
 
+        GlyphProbe.lastVaultContent = outerContainer
         updateTabs()
         reloadList()
         anchor.post { popup.showAtLocation(anchor, Gravity.BOTTOM or Gravity.START, 0, anchor.height) }
@@ -3077,15 +3149,30 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             setPadding((14f * dp).toInt(), (11f * dp).toInt(), (6f * dp).toInt(), (11f * dp).toInt())
         }
 
-        val badge = TextView(ctx).apply {
-            text = when {
-                entry.isPinned -> "📌"
-                entry.isFavorite -> "★"
-                else -> ""
+        val badge: View = if (cachedUseIcons) {
+            when {
+                entry.isPinned -> GlyphViews.iconView(ctx, moduleRes, "ic_lucide_pin", "📌",
+                    UI.TEXT, (15f * dp).toInt()).apply {
+                    setPadding(0, 0, (6f * dp).toInt(), 0)
+                }
+                entry.isFavorite -> GlyphViews.iconView(ctx, moduleRes, "ic_lucide_heart", "❣️",
+                    UI.ACCENT, (15f * dp).toInt()).apply {
+                    setPadding(0, 0, (6f * dp).toInt(), 0)
+                }
+                else -> TextView(ctx)
             }
-            setTextColor(if (entry.isFavorite && !entry.isPinned) UI.ACCENT else UI.TEXT)
-            textSize = 13f
-            setPadding(0, 0, if (entry.isPinned || entry.isFavorite) (6f * dp).toInt() else 0, 0)
+        } else {
+            TextView(ctx).apply {
+                // Emoji-mode typo fix: favorites used ★ here; the rest of the app uses ❣️.
+                text = when {
+                    entry.isPinned -> "📌"
+                    entry.isFavorite -> "❣️"
+                    else -> ""
+                }
+                setTextColor(if (entry.isFavorite && !entry.isPinned) UI.ACCENT else UI.TEXT)
+                textSize = 13f
+                setPadding(0, 0, if (entry.isPinned || entry.isFavorite) (6f * dp).toInt() else 0, 0)
+            }
         }
 
         // ── Image rows: a 40dp thumbnail ahead of the existing text column ──
@@ -3137,14 +3224,23 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val optBtn = TextView(ctx).apply {
-            text = "⋮"
-            textSize = 18f
-            setTextColor(UI.TEXT_DIM)
-            gravity = Gravity.CENTER
-            minWidth = (34f * dp).toInt()
-            minHeight = (34f * dp).toInt()
-            background = ripple(null, 17f * dp)
+        val optBtn: View = if (cachedUseIcons) {
+            GlyphViews.iconView(ctx, moduleRes, "ic_lucide_ellipsis_vertical", "⋮",
+                UI.TEXT_DIM, (20f * dp).toInt()).apply {
+                minimumWidth = (34f * dp).toInt()
+                minimumHeight = (34f * dp).toInt()
+                background = ripple(null, 17f * dp)
+            }
+        } else {
+            TextView(ctx).apply {
+                text = "⋮"
+                textSize = 18f
+                setTextColor(UI.TEXT_DIM)
+                gravity = Gravity.CENTER
+                minWidth = (34f * dp).toInt()
+                minHeight = (34f * dp).toInt()
+                background = ripple(null, 17f * dp)
+            }
         }
 
         row.addView(badge)
@@ -3204,26 +3300,43 @@ class GboardPlusHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             elevation = 20f * dp
         }
 
-        fun optRow(label: String, danger: Boolean = false, action: () -> Unit): TextView = TextView(ctx).apply {
-            text = label
-            setTextColor(if (danger) UI.DANGER else UI.TEXT)
-            textSize = 14f
-            background = ripple(null, 10f * dp)
-            setPadding((14f * dp).toInt(), (11f * dp).toInt(), (14f * dp).toInt(), (11f * dp).toInt())
-            setOnClickListener { optPopup.dismiss(); action() }
+        fun optRow(glyph: String?, emoji: String, label: String, danger: Boolean = false, action: () -> Unit): View {
+            val tint = if (danger) UI.DANGER else UI.TEXT
+            val view: View = if (cachedUseIcons && glyph != null) {
+                val c = GlyphViews.chip(ctx, moduleRes, glyph, emoji, label, tint, (16f * dp).toInt(), 14f)
+                c.root
+            } else {
+                TextView(ctx).apply {
+                    text = "$emoji  $label"
+                    setTextColor(tint)
+                    textSize = 14f
+                }
+            }
+            view.background = ripple(null, 10f * dp)
+            view.setPadding((14f * dp).toInt(), (11f * dp).toInt(), (14f * dp).toInt(), (11f * dp).toInt())
+            view.setOnClickListener { optPopup.dismiss(); action() }
+            return view
         }
 
-        optContainer.addView(optRow(if (entry.isPinned) "📌  Unpin" else "📌  Pin") {
+        optContainer.addView(optRow(
+            if (entry.isPinned) "ic_lucide_pin_off" else "ic_lucide_pin",
+            "📌", if (entry.isPinned) "Unpin" else "Pin"
+        ) {
             dbExecutor.submit { db.togglePin(entry.id); anchor.post { reload() } }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        optContainer.addView(optRow(if (entry.isFavorite) "★  Unfavorite" else "★  Favorite") {
+        // Emoji-mode typo fix: favorites use ❣️ here too, not ★.
+        optContainer.addView(optRow(
+            if (entry.isFavorite) "ic_lucide_heart_off" else "ic_lucide_heart",
+            "❣️", if (entry.isFavorite) "Unfavorite" else "Favorite"
+        ) {
             dbExecutor.submit { db.toggleFavorite(entry.id); anchor.post { reload() } }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        optContainer.addView(optRow("🗑  Delete", danger = true) {
+        optContainer.addView(optRow("ic_lucide_trash_2", "🗑", "Delete", danger = true) {
             dbExecutor.submit { db.delete(entry.id); anchor.post { reload() } }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        optPopup.showAsDropDown(anchor)
+        GlyphProbe.lastEntryOptionsContent = optContainer
+        try { optPopup.showAsDropDown(anchor) } catch (_: Throwable) {}
     }
 
     // ─────────────────────────────────────────────────────

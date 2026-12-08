@@ -16,12 +16,12 @@ object GlyphTable {
     val toolbar: List<Glyph> = listOf(
         Glyph("toolbar.clipboard", "📋", "ic_clipboard"),
         Glyph("toolbar.select", "✂️", "ic_select_all"),
-        // BUG (red test): both cursor buttons still map to one drawable at this point.
-        Glyph("toolbar.cursor_left", "⬅️", "ic_cursor"),
-        Glyph("toolbar.cursor_right", "➡️", "ic_cursor"),
+        // Separate chevrons: one shared drawable made left and right look identical.
+        Glyph("toolbar.cursor_left", "⬅️", "ic_lucide_chevrons_left"),
+        Glyph("toolbar.cursor_right", "➡️", "ic_lucide_chevrons_right"),
         Glyph("toolbar.select_mode", "🖍️", "ic_select_mode"),
         Glyph("toolbar.trackpad", "🕹️", "ic_trackpad"),
-        Glyph("toolbar.undo", "↩️", "ic_undo"),
+        Glyph("toolbar.undo", "↩️", "ic_undo_2"),
         Glyph("toolbar.shortcut", "⭐", "ic_shortcut"),
         Glyph("toolbar.paste", "📥", "ic_paste"),
     )
@@ -79,4 +79,38 @@ object GlyphTable {
     )
 
     val sites: List<Glyph> = toolbar + otherSites
+}
+
+/**
+ * Static icon resource -> its one-shot animated-vector.
+ *
+ * Compose needs a compile-time resource id, so this mirror of res/drawable stays explicit
+ * rather than string-built. Every entry has an avd_* companion (AnimatedVectorRulesTest).
+ */
+object GlyphAvds {
+    private val byIcon: Map<Int, Int> = mapOf(
+        R.drawable.ic_toolbar to R.drawable.avd_ic_toolbar,
+        R.drawable.ic_icons to R.drawable.avd_ic_icons,
+        R.drawable.ic_height to R.drawable.avd_ic_height,
+        R.drawable.ic_button_size to R.drawable.avd_ic_button_size,
+        R.drawable.ic_clipboard to R.drawable.avd_ic_clipboard,
+        R.drawable.ic_paste to R.drawable.avd_ic_paste,
+        R.drawable.ic_select_all to R.drawable.avd_ic_select_all,
+        R.drawable.ic_cursor to R.drawable.avd_ic_cursor,
+        R.drawable.ic_trackpad to R.drawable.avd_ic_trackpad,
+        R.drawable.ic_vibration to R.drawable.avd_ic_vibration,
+        R.drawable.ic_sensitivity to R.drawable.avd_ic_sensitivity,
+        R.drawable.ic_select_mode to R.drawable.avd_ic_select_mode,
+        R.drawable.ic_shortcut to R.drawable.avd_ic_shortcut,
+        R.drawable.ic_full_text to R.drawable.avd_ic_full_text,
+        R.drawable.ic_images to R.drawable.avd_ic_images,
+        R.drawable.ic_screenshots to R.drawable.avd_ic_screenshots,
+        R.drawable.ic_copy to R.drawable.avd_ic_copy,
+        R.drawable.ic_undo to R.drawable.avd_ic_undo,
+        R.drawable.ic_undo_button to R.drawable.avd_ic_undo_button,
+        R.drawable.ic_shake to R.drawable.avd_ic_shake,
+        R.drawable.ic_speed to R.drawable.avd_ic_speed,
+    )
+
+    fun forIcon(icon: Int): Int? = byIcon[icon]
 }

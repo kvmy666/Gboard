@@ -1,10 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Lucide icon, ISC. Generated from lucide-static 1.89.0; see THIRD_PARTY_NOTICES.md. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M4.95 7.325L4.2 6.6q-.3-.275-.288-.687T4.2 5.2q.3-.3.713-.312t.712.287l.725.725q.275.275.288.688T6.35 7.3q-.275.275-.687.288t-.713-.263M11 4V3q0-.425.288-.712T12 2t.713.288T13 3v1q0 .425-.288.713T12 5t-.712-.288T11 4m6.7 1.875l.7-.7q.275-.275.688-.275t.712.3q.275.275.275.7t-.275.7l-.7.7q-.275.275-.688.288t-.712-.263q-.3-.3-.3-.725t.3-.725M9 20v-3l-2.425-2.425q-.275-.275-.425-.638T6 13.176V11q0-.825.587-1.412T8 9h8q.825 0 1.413.588T18 11v2.175q0 .4-.15.763t-.425.637L15 17v3q0 .825-.587 1.413T13 22h-2q-.825 0-1.412-.587T9 20" />
+    <group
+        android:name="glyph"
+        android:pivotX="12"
+        android:pivotY="12">
+        <path
+            android:name="p0"
+            android:pathData="m9 11-6 6v3h9l3-3"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+        <path
+            android:name="p1"
+            android:pathData="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+    </group>
 </vector>

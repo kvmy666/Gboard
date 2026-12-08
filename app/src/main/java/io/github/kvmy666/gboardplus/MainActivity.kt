@@ -6,6 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi
+import androidx.compose.animation.graphics.res.animatedVectorResource
+import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
+import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +48,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -235,7 +240,7 @@ private fun SettingsScreen() {
         item { SectionTitle("Undo") }
         item { Toggle(R.drawable.ic_undo, "Undo", "Restore deleted text", st.bool("undo_enabled", true)) { st.setBool("undo_enabled", it) } }
         if (st.bool("undo_enabled", true)) {
-            item { Toggle(R.drawable.ic_undo, "Undo button", "Show a toolbar button that restores text", st.bool("undo_button_enabled", false)) { st.setBool("undo_button_enabled", it) } }
+            item { Toggle(R.drawable.ic_undo_button, "Undo button", "Show a toolbar button that restores text", st.bool("undo_button_enabled", false)) { st.setBool("undo_button_enabled", it) } }
             item { Toggle(R.drawable.ic_shake, "Shake to undo", "Shake the phone to restore text", st.bool("shake_undo_enabled", true)) { st.setBool("shake_undo_enabled", it) } }
             if (st.bool("shake_undo_enabled", true)) {
                 item { FloatSlider(R.drawable.ic_speed, "Shake sensitivity", st.f("shake_sensitivity", 1.0f), 0.1f..2.0f, 18) { st.setStr("shake_sensitivity", it.toString()) } }
@@ -268,8 +273,9 @@ private fun SectionTitle(text: String) {
         modifier = Modifier.padding(top = 6.dp, start = 4.dp))
 }
 
+@OptIn(ExperimentalAnimationGraphicsApi::class)
 @Composable
-private fun Lead(@DrawableRes icon: Int) {
+private fun Lead(@DrawableRes icon: Int, pulse: Boolean = false) {
     // The row glyph mirrors the toolbar choice: icon when icons are on, emoji when off.
     val emoji = when (icon) {
         R.drawable.ic_toolbar -> "⌨️"
@@ -284,21 +290,42 @@ private fun Lead(@DrawableRes icon: Int) {
         R.drawable.ic_vibration -> "📳"
         R.drawable.ic_sensitivity -> "🎚️"
         R.drawable.ic_select_mode -> "🖍️"
-        R.drawable.ic_root -> "🛡️"
         R.drawable.ic_shortcut -> "⭐"
         R.drawable.ic_full_text -> "📝"
         R.drawable.ic_images -> "🖼️"
         R.drawable.ic_screenshots -> "📸"
         R.drawable.ic_copy -> "📎"
         R.drawable.ic_undo -> "↩️"
+        R.drawable.ic_undo_button -> "↩️"
         R.drawable.ic_shake -> "📱"
         R.drawable.ic_speed -> "🌀"
         else -> "•"
     }
     Box(Modifier.padding(end = 12.dp).size(24.dp), contentAlignment = Alignment.Center) {
         if (LocalUseIcons.current) {
-            Icon(painterResource(icon), contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+            val avd = GlyphAvds.forIcon(icon)
+            if (avd != null) {
+                val image = AnimatedImageVector.animatedVectorResource(avd)
+                var atEnd by remember { mutableStateOf(false) }
+                var firstFrame by remember { mutableStateOf(true) }
+                // Play once each time this row's toggle changes; start and end frames are
+                // the static icon, so the row is still while untouched.
+                LaunchedEffect(pulse) {
+                    if (firstFrame) { firstFrame = false; return@LaunchedEffect }
+                    atEnd = false
+                    withFrameNanos { }
+                    atEnd = true
+                }
+                Icon(
+                    painter = rememberAnimatedVectorPainter(image, atEnd),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp)
+                )
+            } else {
+                Icon(painterResource(icon), contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+            }
         } else {
             Text(emoji, style = MaterialTheme.typography.titleMedium)
         }
@@ -307,9 +334,14 @@ private fun Lead(@DrawableRes icon: Int) {
 
 @Composable
 private fun Toggle(@DrawableRes icon: Int, title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    var pulse by remember { mutableStateOf(false) }
+    var lastChecked by remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked != lastChecked) { lastChecked = checked; pulse = !pulse }
+    }
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Lead(icon)
+            Lead(icon, pulse)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium)
                 Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

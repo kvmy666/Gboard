@@ -29,6 +29,12 @@ class AnimatedVectorRulesTest {
     private fun parse(f: File): Element =
         DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f).documentElement
 
+    /** Works whether or not the parser is namespace-aware (it is not by default). */
+    private fun androidAttr(e: Element, name: String): String {
+        val byNs = e.getAttributeNS(androidNs, name)
+        return if (byNs.isNotEmpty()) byNs else e.getAttribute("android:$name")
+    }
+
     /** Longest path through nested <set> nodes: sequential sets add, parallel sets take the max. */
     private fun durationMs(el: Element): Long {
         var max = 0L
@@ -38,14 +44,19 @@ class AnimatedVectorRulesTest {
             if (c !is Element) continue
             when (c.tagName) {
                 "objectAnimator", "animator" -> {
-                    val start = c.getAttributeNS(androidNs, "startOffset").toLongOrNull() ?: 0L
-                    val dur = c.getAttributeNS(androidNs, "duration").toLongOrNull() ?: 0L
+                    val start = androidAttr(c, "startOffset").toLongOrNull() ?: 0L
+                    val dur = androidAttr(c, "duration").toLongOrNull() ?: 0L
                     if (start + dur > max) max = start + dur
                 }
                 "set" -> {
                     val inner = durationMs(c)
-                    if (c.getAttribute("android:ordering") == "sequentially") max += inner
+                    if (androidAttr(c, "ordering") == "sequentially") max += inner
                     else if (inner > max) max = inner
+                }
+                else -> {
+                    // Wrappers: <target> and the <aapt:attr> holding the animation.
+                    val inner = durationMs(c)
+                    if (inner > max) max = inner
                 }
             }
         }
@@ -56,7 +67,7 @@ class AnimatedVectorRulesTest {
         val all = el.getElementsByTagName("*")
         for (i in 0 until all.length) {
             val e = all.item(i) as? Element ?: continue
-            val repeat = e.getAttributeNS(androidNs, "repeatCount")
+            val repeat = androidAttr(e, "repeatCount")
             assertTrue("$file has repeatCount=$repeat", repeat != "infinite" && repeat != "-1")
         }
     }
@@ -77,8 +88,8 @@ class AnimatedVectorRulesTest {
             val total = durationMs(root)
             assertTrue("${f.name} total duration ${total}ms > 450ms", total in 1..450)
 
-            val drawableName = root.getAttributeNS(androidNs, "drawable")
-                .substringAfter(":")           // "@drawable/ic_x" -> "ic_x"
+            val drawableName = androidAttr(root, "drawable")
+                .substringAfterLast('/')       // "@drawable/ic_x" -> "ic_x"
             val static = File(resDir(), "$drawableName.xml")
             assertTrue("${f.name} references missing $drawableName", static.isFile)
             val staticRoot = parse(static)
@@ -86,14 +97,14 @@ class AnimatedVectorRulesTest {
             val named = staticRoot.getElementsByTagName("*")
             for (i in 0 until named.length) {
                 val e = named.item(i) as? Element ?: continue
-                val n = e.getAttributeNS(androidNs, "name")
+                val n = androidAttr(e, "name")
                 if (n.isNotEmpty()) names.add(n)
             }
 
             val targets = root.getElementsByTagName("target")
             assertTrue("${f.name} has no targets", targets.length > 0)
             for (i in 0 until targets.length) {
-                val name = (targets.item(i) as Element).getAttributeNS(androidNs, "name")
+                val name = androidAttr(targets.item(i) as Element, "name")
                 assertTrue("${f.name} targets '$name' which $drawableName does not contain",
                     names.contains(name))
             }
