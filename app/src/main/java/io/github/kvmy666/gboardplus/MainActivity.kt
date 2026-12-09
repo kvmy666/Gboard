@@ -1,15 +1,16 @@
 package io.github.kvmy666.gboardplus
 
+import android.content.res.ColorStateList
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi
-import androidx.compose.animation.graphics.res.animatedVectorResource
-import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
-import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,10 +49,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -60,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 
 private val Accent = Color(0xFFF03971)
 private val LocalUseIcons = compositionLocalOf { false }
@@ -278,7 +280,25 @@ private fun SectionTitle(text: String) {
         modifier = Modifier.padding(top = 6.dp, start = 4.dp))
 }
 
-@OptIn(ExperimentalAnimationGraphicsApi::class)
+private val glyphLogOnce = java.util.Collections.synchronizedSet(HashSet<String>())
+
+private fun logGlyphFailure(what: String, t: Throwable) {
+    val key = "$what|${t.javaClass.name}|${t.message}"
+    if (glyphLogOnce.add(key)) {
+        Log.w("GboardPlus", "settings icon $what failed: ${t.javaClass.simpleName}: ${t.message}")
+    }
+}
+
+/** Loads an AVD through the framework; any failure falls back to the static icon. */
+private fun loadGlyphDrawable(ctx: android.content.Context, @DrawableRes id: Int): Drawable? =
+    try {
+        ctx.resources.getDrawable(id, ctx.theme)
+    } catch (t: Throwable) {
+        val name = try { ctx.resources.getResourceEntryName(id) } catch (_: Throwable) { "id=$id" }
+        logGlyphFailure(name, t)
+        null
+    }
+
 @Composable
 private fun Lead(@DrawableRes icon: Int, pulse: Boolean = false) {
     // The row glyph mirrors the toolbar choice: icon when icons are on, emoji when off.
@@ -308,24 +328,34 @@ private fun Lead(@DrawableRes icon: Int, pulse: Boolean = false) {
     }
     Box(Modifier.padding(end = 12.dp).size(24.dp), contentAlignment = Alignment.Center) {
         if (LocalUseIcons.current) {
+            val ctx = LocalContext.current
             val avd = GlyphAvds.forIcon(icon)
-            if (avd != null) {
-                val image = AnimatedImageVector.animatedVectorResource(avd)
-                var atEnd by remember { mutableStateOf(false) }
-                var firstFrame by remember { mutableStateOf(true) }
+            // Compose's animatedVectorResource throws at composition on a property it does
+            // not know and has no catchable fallback; the framework loader is fail-silent.
+            val drawable = remember(avd) { avd?.let { loadGlyphDrawable(ctx, it) } }
+            if (drawable != null) {
+                val tint = MaterialTheme.colorScheme.onSurface
                 // Play once each time this row's toggle changes; start and end frames are
                 // the static icon, so the row is still while untouched.
+                var lastPulse by remember { mutableStateOf(pulse) }
                 LaunchedEffect(pulse) {
-                    if (firstFrame) { firstFrame = false; return@LaunchedEffect }
-                    atEnd = false
-                    withFrameNanos { }
-                    atEnd = true
+                    if (pulse == lastPulse) return@LaunchedEffect
+                    lastPulse = pulse
+                    try {
+                        (drawable as? Animatable)?.start()
+                    } catch (t: Throwable) {
+                        logGlyphFailure("avd start", t)
+                    }
                 }
-                Icon(
-                    painter = rememberAnimatedVectorPainter(image, atEnd),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp)
+                AndroidView(
+                    factory = { c ->
+                        ImageView(c).apply {
+                            setImageDrawable(drawable)
+                            scaleType = ImageView.ScaleType.CENTER_INSIDE
+                            imageTintList = ColorStateList.valueOf(tint.toArgb())
+                        }
+                    },
+                    modifier = Modifier.size(24.dp).testTag("settings_lead_icon")
                 )
             } else {
                 Icon(painterResource(icon), contentDescription = null,

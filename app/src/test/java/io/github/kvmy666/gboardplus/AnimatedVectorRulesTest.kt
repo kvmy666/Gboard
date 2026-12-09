@@ -158,7 +158,7 @@ class AnimatedVectorRulesTest {
     /** The value a vector group/path has when no animation is running. */
     private fun staticValue(property: String): Float? = when (property) {
         "scaleX", "scaleY" -> 1f
-        "translationX", "translationY", "translateX", "translateY",
+        "translateX", "translateY",
         "rotation", "rotationX", "rotationY", "pivotX", "pivotY" -> 0f
         "alpha" -> 1f
         else -> null
